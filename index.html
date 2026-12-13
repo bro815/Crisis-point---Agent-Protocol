@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CRISIS POINT: AGENT PROTOCOL</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="gameWrap">
+
+  <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+  <!-- ===== HUD ===== -->
+  <div id="hud">
+    <div id="stageTitle">
+      <div id="stageTitleSub"></div>
+      <div id="stageTitleMain"></div>
+    </div>
+
+    <div id="healthWrap" class="hudBar">
+      <div class="hudLabel">HEALTH</div>
+      <div class="barTrack"><div id="healthFill" class="barFill"></div></div>
+    </div>
+
+    <div id="livesIcons"></div>
+
+    <div id="stealthWrap" class="hudBar" style="display:none;">
+      <div class="hudLabel">STEALTH</div>
+      <div class="barTrack"><div id="stealthFill" class="barFill stealthFill"></div></div>
+    </div>
+
+    <div id="weaponHud">
+      <div id="weaponName">HANDGUN</div>
+      <div id="ammoCount">∞</div>
+      <div id="weaponFlash"></div>
+    </div>
+
+    <div id="waveInfo"></div>
+
+    <div id="bossBarsWrap"></div>
+
+    <div id="telegraphWarning"></div>
+    <div id="qtePrompt"></div>
+
+    <div id="keybar"></div>
+
+    <div id="crosshair"></div>
+  </div>
+
+  <!-- ===== Dialogue Box ===== -->
+  <div id="dialogueBox" style="display:none;">
+    <canvas id="portraitCanvas" width="200" height="210"></canvas>
+    <div id="dialogueTextWrap">
+      <div id="dialogueSpeaker"></div>
+      <div id="dialogueText"></div>
+      <div id="dialogueHint">click / press SPACE to continue</div>
+    </div>
+  </div>
+
+  <!-- ===== Overlay / Main Menu ===== -->
+  <div id="overlay">
+    <h1>CRISIS POINT</h1>
+    <h2>AGENT PROTOCOL</h2>
+    <div class="menuBtns">
+      <button id="btnCampaign">START CAMPAIGN</button>
+      <button id="btnSpecial">SPECIAL MISSION: JOHN'S ILLEGALS</button>
+    </div>
+    <div class="menuHint">Click to aim &amp; fire. Hold to stay exposed. R to reload. TAB/Q to switch weapon.</div>
+  </div>
+
+  <!-- ===== Branch Select ===== -->
+  <div id="branchSelect" style="display:none;">
+    <h2>CHOOSE YOUR ROUTE</h2>
+    <div class="branchBtns">
+      <button class="branchBtn" data-branch="A">
+        <span class="branchTitle">ROUTE A</span>
+        <span class="branchSub">Frontal Assault</span>
+        <span class="branchDiff">HARD</span>
+      </button>
+      <button class="branchBtn" data-branch="B">
+        <span class="branchTitle">ROUTE B</span>
+        <span class="branchSub">Extended Siege</span>
+        <span class="branchDiff">HARD</span>
+      </button>
+      <button class="branchBtn" data-branch="C">
+        <span class="branchTitle">ROUTE C</span>
+        <span class="branchSub">Side Entrance</span>
+        <span class="branchDiff">NORMAL</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ===== Weapon Select (Special Mission) ===== -->
+  <div id="weaponSelect" style="display:none;">
+    <h2>SELECT LOADOUT</h2>
+    <div class="wpnBtns">
+      <button class="wpnBtn" data-wpn="silenced">SILENCED PISTOL<br><small>Recommended — Infinite Ammo</small></button>
+      <button class="wpnBtn" data-wpn="shotgun">SHOTGUN<br><small>Loud — High Risk</small></button>
+      <button class="wpnBtn" data-wpn="heavyMG">HEAVY MG<br><small>Loud — High Risk</small></button>
+    </div>
+  </div>
+
+  <!-- ===== End Screen ===== -->
+  <div id="endScreen" style="display:none;">
+    <h2 id="endTitle"></h2>
+    <button id="btnRestart">RETURN TO TITLE</button>
+  </div>
+
+</div>
+<script src="js/poly3d.js"></script>
+<script src="js/core.js"></script>
+<script src="js/campaign.js"></script>
+<script src="js/portraits.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

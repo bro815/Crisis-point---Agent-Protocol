@@ -1,0 +1,93 @@
+* { box-sizing: border-box; }
+html,body {
+  margin:0; padding:0; background:#0a0a0a; color:#e8e8e8;
+  font-family: 'Courier New', monospace;
+  width:100%; height:100%; overflow:hidden;
+  user-select:none;
+}
+#gameWrap {
+  position:relative; width:960px; height:540px;
+  margin:20px auto; background:#000;
+  box-shadow:0 0 40px rgba(0,0,0,0.8);
+}
+canvas#gameCanvas { position:absolute; top:0; left:0; width:960px; height:540px; cursor:none; }
+
+#hud { position:absolute; top:0; left:0; width:960px; height:540px; pointer-events:none; }
+
+.hudBar { position:absolute; top:14px; left:14px; width:220px; }
+#stealthWrap.hudBar { top:44px; }
+.hudLabel { font-size:11px; letter-spacing:2px; color:#9fdcff; margin-bottom:2px; text-shadow:0 0 4px #000; }
+.barTrack { width:100%; height:14px; background:#1a1a1a; border:1px solid #444; border-radius:3px; overflow:hidden; }
+.barFill { height:100%; width:100%; background:linear-gradient(90deg,#ff3030,#ff8a30); transition:width 0.2s; }
+.stealthFill { background:linear-gradient(90deg,#30c0ff,#30ffb0); }
+
+#livesIcons { position:absolute; top:14px; right:14px; display:flex; gap:6px; }
+#livesIcons .lifeIcon { width:18px; height:18px; background:#ff3b3b; border-radius:50%; box-shadow:0 0 4px #000; }
+
+#weaponHud { position:absolute; bottom:14px; right:14px; text-align:right; }
+#weaponName { font-size:18px; color:#ffe17a; letter-spacing:2px; text-shadow:0 0 4px #000; }
+#ammoCount { font-size:26px; color:#fff; text-shadow:0 0 6px #000; }
+#weaponFlash { font-size:13px; color:#ff5a5a; height:16px; opacity:0; transition:opacity 0.2s; }
+#weaponFlash.show { opacity:1; }
+
+#waveInfo { position:absolute; top:14px; left:50%; transform:translateX(-50%); font-size:13px; color:#ffcf6b; letter-spacing:1px; text-shadow:0 0 4px #000; }
+
+#bossBarsWrap { position:absolute; top:60px; left:50%; transform:translateX(-50%); width:600px; display:flex; flex-direction:column; gap:4px; align-items:center; }
+.bossBarRow { width:100%; }
+.bossBarName { font-size:12px; color:#ff8080; text-align:center; letter-spacing:2px; margin-bottom:2px; text-shadow:0 0 4px #000; }
+.bossBarTrack { width:100%; height:10px; background:#1a1a1a; border:1px solid #661111; display:flex; gap:2px; padding:1px; }
+.bossBarSeg { flex:1; background:#2a0000; }
+.bossBarSeg.filled { background:linear-gradient(90deg,#ff2a2a,#ff8a2a); }
+
+#telegraphWarning { position:absolute; top:220px; left:50%; transform:translateX(-50%); font-size:28px; font-weight:bold; color:#ff2020; text-shadow:0 0 10px #ff0000, 0 0 2px #000; opacity:0; letter-spacing:3px; }
+#telegraphWarning.show { opacity:1; animation:flashWarn 0.3s infinite alternate; }
+@keyframes flashWarn { from{opacity:0.5;} to{opacity:1;} }
+
+#qtePrompt { position:absolute; top:280px; left:50%; transform:translateX(-50%); font-size:22px; color:#7affc0; text-shadow:0 0 8px #000; opacity:0; }
+#qtePrompt.show { opacity:1; }
+
+#keybar { position:absolute; bottom:14px; left:14px; display:flex; gap:8px; }
+#keybar .keyIcon { width:34px; height:34px; border:2px solid #666; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:14px; color:#ccc; background:rgba(0,0,0,0.5); }
+#keybar .keyIcon.danger { border-color:#ff3030; color:#ff6060; box-shadow:0 0 8px rgba(255,0,0,0.6); }
+
+#crosshair { position:absolute; width:28px; height:28px; border:2px solid #ff3030; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; box-shadow:0 0 6px rgba(255,0,0,0.7); }
+#crosshair::before, #crosshair::after { content:''; position:absolute; background:#ff3030; }
+#crosshair::before { width:2px; height:8px; left:13px; top:-10px; }
+#crosshair::after { width:8px; height:2px; top:13px; left:-10px; }
+
+#stageTitle { position:absolute; top:160px; left:0; width:100%; text-align:center; opacity:0; transition:opacity 0.6s; }
+#stageTitle.show { opacity:1; }
+#stageTitleSub { font-size:16px; letter-spacing:4px; color:#9fdcff; text-shadow:0 0 6px #000; }
+#stageTitleMain { font-size:40px; letter-spacing:3px; color:#fff; text-shadow:0 0 10px #000; font-weight:bold; }
+
+/* ===== Dialogue ===== */
+#dialogueBox { position:absolute; bottom:0; left:0; width:960px; height:220px; background:rgba(5,8,14,0.92); border-top:3px solid #3a5a7a; display:flex; padding:10px; }
+#portraitCanvas { background:#0d1420; border:2px solid #2a4a66; border-radius:4px; }
+#dialogueTextWrap { flex:1; padding:10px 20px; display:flex; flex-direction:column; }
+#dialogueSpeaker { font-size:18px; color:#9fdcff; letter-spacing:2px; margin-bottom:8px; text-shadow:0 0 4px #000; }
+#dialogueText { font-size:17px; color:#f0f0f0; line-height:1.5; flex:1; }
+#dialogueHint { font-size:11px; color:#667; text-align:right; }
+
+/* ===== Menus ===== */
+#overlay, #branchSelect, #weaponSelect, #endScreen {
+  position:absolute; top:0; left:0; width:960px; height:540px;
+  background:radial-gradient(ellipse at center, #10151c 0%, #040608 100%);
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  text-align:center; z-index:10;
+}
+#overlay h1 { font-size:52px; color:#ff3b3b; letter-spacing:6px; margin:0; text-shadow:0 0 20px rgba(255,0,0,0.6); }
+#overlay h2 { font-size:22px; color:#9fdcff; letter-spacing:8px; margin:6px 0 40px; }
+.menuBtns, .branchBtns, .wpnBtns { display:flex; gap:20px; flex-wrap:wrap; justify-content:center; }
+button { cursor:pointer; background:#141c26; border:2px solid #3a5a7a; color:#eee; padding:16px 26px; font-family:inherit; font-size:15px; letter-spacing:1px; border-radius:4px; transition:all 0.15s; }
+button:hover { background:#1f3045; border-color:#7ac0ff; color:#fff; transform:translateY(-2px); }
+.menuHint { margin-top:30px; font-size:12px; color:#556; }
+
+.branchBtn { display:flex; flex-direction:column; gap:6px; width:200px; }
+.branchTitle { font-size:20px; color:#fff; }
+.branchSub { font-size:13px; color:#9fdcff; }
+.branchDiff { font-size:11px; color:#ff8a30; letter-spacing:2px; }
+
+.wpnBtn { width:220px; }
+.wpnBtn small { color:#889; }
+
+#endScreen h2 { font-size:38px; color:#ffcf6b; letter-spacing:4px; margin-bottom:30px; text-shadow:0 0 16px rgba(255,200,100,0.5); }
