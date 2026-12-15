@@ -1,4 +1,4 @@
-// js/core.js
+// core.js
 // Engine core: EventBus, Audio3, weapons/enemy data, player, encounter/boss/defense/stealth engines, HUD.
 (function (global) {
 
