@@ -1,4 +1,4 @@
-// js/portraits.js
+// portraits.js
 // Dialogue portrait rendering using Poly3D busts.
 (function (global) {
 
