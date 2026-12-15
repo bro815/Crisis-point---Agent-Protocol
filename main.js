@@ -1,4 +1,4 @@
-// js/main.js
+// main.js
 // Bootstrap: canvas/input, screen flow, sequence runner, game loop.
 (function () {
   const canvas = document.getElementById('gameCanvas');
