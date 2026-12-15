@@ -56,11 +56,11 @@
 
   // ================= Weapons =================
   const WEAPONS = {
-    handgun: { name: 'HANDGUN', rate: 0.25, instaKill: true, maxAmmo: Infinity, silent: false },
-    silenced: { name: 'SILENCED PISTOL', rate: 0.3, instaKill: true, maxAmmo: Infinity, silent: true },
-    shotgun: { name: 'SHOTGUN', rate: 0.65, instaKill: true, bossDmg: 5, maxAmmo: 20, reload: 1.3, silent: false },
+    handgun: { name: 'HANDGUN', rate: 0.1, instaKill: true, maxAmmo: Infinity, silent: false },
+    silenced: { name: 'SILENCED PISTOL', rate: 0.15, instaKill: true, maxAmmo: Infinity, silent: true },
+    shotgun: { name: 'SHOTGUN', rate: 0.5, instaKill: true, bossDmg: 5, maxAmmo: 20, reload: 1.3, silent: false },
     heavyMG: { name: 'HEAVY MG', rate: 0.1, instaKill: true, bossDmg: 0.5, maxAmmo: 500, auto: true, silent: false },
-    dualIngrams: { name: 'DUAL INGRAMS', rate: 0.1, instaKill: true, bossDmg: 0.5, maxAmmo: 345, auto: true, silent: false },
+    dualIngrams: { name: 'DUAL INGRAMS', rate: 0.05, instaKill: true, bossDmg: 0.5, maxAmmo: 345, auto: true, silent: false },
   };
   global.WEAPONS = WEAPONS;
 
