@@ -1,4 +1,4 @@
-// js/campaign.js
+// campaign.js
 // Story data: dialogue, encounters, bosses, branch routes, special mission.
 (function (global) {
 
