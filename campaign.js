@@ -1,623 +1,288 @@
-// js/core.js
-// Engine core: EventBus, Audio3, weapons/enemy data, player, encounter/boss/defense/stealth engines, HUD.
+// js/campaign.js
+// Story data: dialogue, encounters, bosses, branch routes, special mission.
 (function (global) {
 
-  // ================= EventBus =================
-  class EventBus {
-    constructor() { this.listeners = {}; }
-    on(evt, fn) { (this.listeners[evt] = this.listeners[evt] || []).push(fn); return fn; }
-    off(evt, fn) { if (this.listeners[evt]) this.listeners[evt] = this.listeners[evt].filter(f => f !== fn); }
-    emit(evt, data) { (this.listeners[evt] || []).slice().forEach(fn => fn(data)); }
-  }
-  const Bus = new EventBus();
-  global.Bus = Bus;
-
-  // ================= Audio3 =================
-  class Audio3 {
-    constructor() { this.ctx = null; this.enabled = true; }
-    _ctx() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { this.enabled = false; } } return this.ctx; }
-    _beep(freq, dur, type = 'square', gain = 0.08, delay = 0) {
-      if (!this.enabled) return;
-      const ctx = this._ctx(); if (!ctx) return;
-      const t0 = ctx.currentTime + delay;
-      const osc = ctx.createOscillator(); const g = ctx.createGain();
-      osc.type = type; osc.frequency.setValueAtTime(freq, t0);
-      g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      osc.connect(g); g.connect(ctx.destination);
-      osc.start(t0); osc.stop(t0 + dur + 0.02);
-    }
-    _noise(dur, gain = 0.15, delay = 0) {
-      if (!this.enabled) return;
-      const ctx = this._ctx(); if (!ctx) return;
-      const bufferSize = ctx.sampleRate * dur;
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-      const src = ctx.createBufferSource(); src.buffer = buffer;
-      const g = ctx.createGain(); g.gain.setValueAtTime(gain, ctx.currentTime + delay);
-      src.connect(g); g.connect(ctx.destination);
-      src.start(ctx.currentTime + delay);
-    }
-    shoot(silent) { if (silent) { this._beep(900, 0.05, 'sine', 0.03); } else { this._noise(0.12, 0.2); this._beep(140, 0.08, 'square', 0.1); } }
-    hit() { this._beep(220, 0.06, 'triangle', 0.1); }
-    reload() { this._beep(500, 0.05, 'square', 0.05); this._beep(400, 0.05, 'square', 0.05, 0.1); }
-    switch() { this._beep(700, 0.04, 'sine', 0.05); }
-    fail() { this._beep(160, 0.3, 'sawtooth', 0.12); }
-    pickup() { this._beep(880, 0.08, 'sine', 0.06); this._beep(1200, 0.08, 'sine', 0.06, 0.08); }
-    reload_ok() { this._beep(600, 0.05, 'sine', 0.05); }
-    hurt() { this._beep(100, 0.2, 'sawtooth', 0.15); }
-    explosion() { this._noise(0.5, 0.3); this._beep(60, 0.4, 'sawtooth', 0.2); }
-    qte() { this._beep(1000, 0.05, 'square', 0.08); }
-    bossRoar() { this._beep(80, 0.6, 'sawtooth', 0.2); this._beep(60, 0.6, 'sawtooth', 0.15, 0.1); }
-    armorClang() { this._beep(200, 0.08, 'square', 0.12); this._beep(340, 0.06, 'square', 0.1, 0.04); }
-    alarm() { this._beep(880, 0.2, 'square', 0.1); this._beep(660, 0.2, 'square', 0.1, 0.25); }
-  }
-  global.Audio3 = new Audio3();
-
-  // ================= Weapons =================
-  const WEAPONS = {
-    handgun: { name: 'HANDGUN', rate: 0.25, instaKill: true, maxAmmo: Infinity, silent: false },
-    silenced: { name: 'SILENCED PISTOL', rate: 0.3, instaKill: true, maxAmmo: Infinity, silent: true },
-    shotgun: { name: 'SHOTGUN', rate: 0.65, instaKill: true, bossDmg: 5, maxAmmo: 20, reload: 1.3, silent: false },
-    heavyMG: { name: 'HEAVY MG', rate: 0.1, instaKill: true, bossDmg: 0.5, maxAmmo: 500, auto: true, silent: false },
-    dualIngrams: { name: 'DUAL INGRAMS', rate: 0.1, instaKill: true, bossDmg: 0.5, maxAmmo: 345, auto: true, silent: false },
+  // ================= Boss Configs =================
+  const BOSS_DRAVEN = {
+    id: 'draven', name: 'COMMANDER DRAVEN', maxHp: 50,
+    dmgTable: { handgun: 1, shotgun: 5 },
+    rangedAttack: { type: 'pistol', shots: 2, rate: 0.3, telegraph: null },
+    meleeAttack: null,
+    onDeath: (player) => { grantWeapon(player, 'shotgun', 15); },
   };
-  global.WEAPONS = WEAPONS;
 
-  // ================= Palettes =================
-  const ENEMY_PALETTES = {
-    soldier: { skin: '#caa06f', body: '#3a4a3a', gear: '#2a2a2a', metal: '#888888', pants: '#2a2a2a' },
-    sharpshooter: { skin: '#caa06f', body: '#2f3b2f', gear: '#1f1f1f', metal: '#777777', pants: '#1f1f1f' },
-    sniper: { skin: '#caa06f', body: '#273127', gear: '#1a1a1a', metal: '#666666', pants: '#1a1a1a' },
-    shotguneer: { skin: '#caa06f', body: '#4a3a2a', gear: '#2a2a2a', metal: '#888888', pants: '#2a2a2a' },
-    rocketman: { skin: '#caa06f', body: '#4a2a2a', gear: '#2a1a1a', metal: '#997755', pants: '#2a1a1a' },
-    machinegunner: { skin: '#caa06f', body: '#3a3a4a', gear: '#242424', metal: '#999999', pants: '#242424' },
-    meleeman: { skin: '#caa06f', body: '#2a2a2a', gear: '#1a1a1a', metal: '#aaaaaa', pants: '#1a1a1a' },
-    commander: { skin: '#caa06f', body: '#4a3a1a', gear: '#9a7a2a', metal: '#cccccc', pants: '#2a2a1a' },
-    mech: { skin: '#caa06f', body: '#3a3a3a', gear: '#2a2a2a', metal: '#aaaaaa', pants: '#2a2a2a', armor: '#777777' },
-    exosuitMinion: { skin: '#caa06f', body: '#2a2a33', gear: '#1a1a1f', metal: '#999999', pants: '#1a1a1f', armor: '#5a5a66' },
-    moz: { skin: '#caa06f', body: '#2a2a2a', gear: '#1a1a1a', metal: '#bbbbbb', pants: '#1a1a1a', armor: '#444444' },
+  const BOSS_KORVEN = {
+    id: 'korven', name: 'ACE KORVEN', maxHp: 100,
+    dmgTable: { handgun: 1.5, shotgun: 5, heavyMG: 0.5, dualIngrams: 0.5 },
+    rangedAttack: { type: 'pistol', shots: 3, rate: 0.2, telegraph: null },
+    meleeAttack: { type: 'weaponThrow', telegraph: 'lethal', windup: 1.6 },
+    onEnter: {},
+    onDeath: (player) => {
+      stripWeapon(player, 'heavyMG');
+      grantWeapon(player, 'dualIngrams', 120);
+    },
+    specialAt50: { type: 'weaponThrow', lethal: true },
+    grantsOnStart: (player) => { grantWeapon(player, 'heavyMG', 500); },
   };
-  const ENEMY_HEADWEAR = {
-    soldier: 'cap', sharpshooter: 'cap', sniper: 'cap', shotguneer: 'cap', rocketman: 'cap',
-    machinegunner: 'cap', meleeman: 'cap', commander: 'helmet',
+
+  const BOSS_ARISTOV = {
+    id: 'aristov', name: 'DR. ARISTOV "THE CHEMIST"', maxHp: 80, aimArm: 'left',
+    dmgTable: { handgun: 2, shotgun: 6, dualIngrams: 0.6 },
+    rangedAttack: { type: 'potshot', shots: 1, rate: 0.1, telegraph: null, dmg: 10 },
+    meleeAttack: { type: 'acidVial', telegraph: 'lethal', windup: 1.2, dmg: 16, visual: 'acid' },
   };
-  const ENEMY_FACE = {
-    soldier: 'sunglasses', sharpshooter: 'sunglasses', sniper: 'sunglasses', shotguneer: 'sunglasses',
-    rocketman: 'sunglasses', machinegunner: 'sunglasses', meleeman: 'sunglasses', commander: 'none',
+
+  const BOSS_KADE_150 = {
+    id: 'kade150', name: 'VIKTOR KADE', maxHp: 150,
+    dmgTable: { handgun: 1, shotgun: 5, dualIngrams: 0.5 },
+    rangedAttack: { type: 'pistol', shots: 3, rate: 0.2, telegraph: null },
+    meleeAttack: { type: 'knifeLunge', telegraph: 'lethal', windup: 0.6 },
+    segments: 5,
   };
-  global.ENEMY_PALETTES = ENEMY_PALETTES;
-  global.ENEMY_HEADWEAR = ENEMY_HEADWEAR;
-  global.ENEMY_FACE = ENEMY_FACE;
-
-  // ================= Enemy Types =================
-  const ENEMY_TYPES = {
-    soldier: { hp: 1, instaKill: true, points: 100, headshotPoints: 150, fireDelayBase: 1.1, exposeDurationBase: 1.6 },
-    sharpshooter: { hp: 1, instaKill: true, points: 120, headshotPoints: 170, fireDelayBase: 0.9, exposeDurationBase: 1.4 },
-    sniper: { hp: 1, instaKill: true, points: 140, headshotPoints: 190, fireDelayBase: 1.4, exposeDurationBase: 2.0 },
-    shotguneer: { hp: 1, instaKill: true, points: 130, headshotPoints: 180, fireDelayBase: 1.0, exposeDurationBase: 1.5 },
-    rocketman: { hp: 1, instaKill: true, points: 150, headshotPoints: 200, fireDelayBase: 1.6, exposeDurationBase: 1.8 },
-    machinegunner: { hp: 1, instaKill: true, points: 140, headshotPoints: 190, fireDelayBase: 1.2, exposeDurationBase: 2.2 },
-    meleeman: { hp: 1, instaKill: true, points: 110, headshotPoints: 160, fireDelayBase: 0, exposeDurationBase: 999, melee: true },
-    commander: { hp: 9, instaKill: false, points: 500, headshotPoints: 750, fireDelayBase: 1.0, exposeDurationBase: 2.5, armored: true },
-    exosuitMook: { hp: 40, instaKill: false, points: 150, weapon: 'knife', melee: true, dmgTable: { handgun: 1, shotgun: 5, dualIngrams: 0.5 } },
+  const BOSS_KADE_75 = {
+    id: 'kade75', name: 'VIKTOR KADE', maxHp: 75, accuracyMod: 1.3,
+    dmgTable: { handgun: 1, shotgun: 5, dualIngrams: 0.5 },
+    rangedAttack: { type: 'pistol', shots: 4, rate: 0.15, telegraph: null },
+    meleeAttack: { type: 'knifeLunge', telegraph: 'lethal', windup: 0.5 },
+    segments: 3,
   };
-  const RANDOM_ENEMY_POOL = ['soldier', 'sharpshooter', 'shotguneer', 'machinegunner', 'sniper'];
-  global.ENEMY_TYPES = ENEMY_TYPES;
-  global.RANDOM_ENEMY_POOL = RANDOM_ENEMY_POOL;
+  const BOSS_KADE_325 = {
+    id: 'kade325', name: 'VIKTOR KADE', maxHp: 325, accuracyMod: 1.1,
+    dmgTable: { handgun: 1, shotgun: 5, dualIngrams: 0.5 },
+    rangedAttack: { type: 'pistol', shots: 3, rate: 0.2, telegraph: null },
+    meleeAttack: { type: 'knifeLunge', telegraph: 'lethal', windup: 0.55 },
+    segments: 7,
+  };
 
-  // ---- Wave helper generators (used by campaign.js data) ----
-  function randomEnemies(n, opts = {}) {
-    const out = [];
-    for (let i = 0; i < n; i++) out.push(Object.assign({ type: RANDOM_ENEMY_POOL[Math.floor(Math.random() * RANDOM_ENEMY_POOL.length)], entrance: 'popup' }, opts));
-    return out;
-  }
-  function fixedEnemies(...types) { return types.map(t => ({ type: t, entrance: 'popup' })); }
-  function slotEnemies(types, slots, opts = {}) { return types.map((t, i) => Object.assign({ type: t, entrance: 'popup', slotIndex: i % slots }, opts)); }
-  global.randomEnemies = randomEnemies;
-  global.fixedEnemies = fixedEnemies;
-  global.slotEnemies = slotEnemies;
-
-  // ================= Player =================
-  function createPlayer() {
-    return {
-      maxHealth: 100, health: 100, lives: 3, stealth: 100,
-      weapons: ['handgun'], ammo: { handgun: Infinity },
-      currentWeapon: 'handgun', exposed: false, score: 0,
-      lastShotTime: 0, reloading: false, reloadT: 0,
-    };
-  }
-  global.createPlayer = createPlayer;
-
-  function cycleWeapon(player) {
-    const owned = player.weapons.filter(w => (player.ammo[w] === Infinity || player.ammo[w] > 0));
-    if (owned.length <= 1) return;
-    let idx = owned.indexOf(player.currentWeapon);
-    idx = (idx + 1) % owned.length;
-    player.currentWeapon = owned[idx];
-    Bus.emit('weaponChanged', player.currentWeapon);
-    Bus.emit('hud:flashWeaponName', { text: WEAPONS[player.currentWeapon].name, duration: 1.2 });
-    global.Audio3.switch();
-  }
-  global.cycleWeapon = cycleWeapon;
-
-  function grantWeapon(player, wpn, ammo) {
-    if (!player.weapons.includes(wpn)) player.weapons.push(wpn);
-    player.ammo[wpn] = (player.ammo[wpn] || 0) + (ammo === Infinity ? Infinity : ammo);
-    player.currentWeapon = wpn;
-    Bus.emit('weaponChanged', wpn);
-    Bus.emit('hud:flashWeaponName', { text: 'ACQUIRED: ' + WEAPONS[wpn].name, duration: 1.4 });
-  }
-  global.grantWeapon = grantWeapon;
-
-  function stripWeapon(player, wpn) {
-    player.weapons = player.weapons.filter(w => w !== wpn);
-    delete player.ammo[wpn];
-    if (player.currentWeapon === wpn) player.currentWeapon = player.weapons[0] || 'handgun';
-  }
-  global.stripWeapon = stripWeapon;
-
-  // ================= Hit resolution =================
-  const PLAYER_STAND_POINT = { x: 480, y: 430 };
-  global.PLAYER_STAND_POINT = PLAYER_STAND_POINT;
-
-  function resolveShot(mx, my, targets) {
-    const RANGE = 60, HEAD_R = 15, BODY_R = 38;
-    let best = null, bestD = Infinity;
-    for (const t of targets) {
-      if (!t.exposed && !t.alwaysTargetable) continue;
-      if (t.dead || t.dying) continue;
-      const sx = t.screenX, sy = t.screenY, scale = t.scale || 1;
-      const headOffset = (t.fullyExposed ? 40 : 34) * scale;
-      const headX = sx, headY = sy - headOffset;
-      const dHead = Math.hypot(mx - headX, my - headY);
-      const dBody = Math.hypot(mx - sx, my - (sy - headOffset * 0.4));
-      if (dHead <= HEAD_R * scale && dHead < bestD) { best = { enemy: t, zone: 'head' }; bestD = dHead; }
-      else if (dBody <= BODY_R * scale && dBody < bestD) {
-        const zone = (t.armored && !t.armorBroken) ? 'armor' : 'body';
-        best = { enemy: t, zone }; bestD = dBody;
-      }
-    }
-    if (best && bestD <= RANGE) return best;
-    return null;
-  }
-  global.resolveShot = resolveShot;
-
-  // ================= HUD =================
-  const HUD = {
-    updateHealth(player) {
-      const el = document.getElementById('healthFill');
-      if (el) el.style.width = Math.max(0, player.health) + '%';
+  // Route C — unified two-phase exosuit final boss.
+  const BOSS_KADE_EXOSUIT_FINAL = {
+    id: 'kadeExosuitFinal', name: 'VIKTOR KADE — MOZ MK-II EXOSUIT', maxHp: 140,
+    phase2At: 70, usesCover: false, movement: 'leap', leapSpots: 4,
+    leapCooldown: [1.8, 3.0], vulnerabilityWindowAfterLanding: 0.8,
+    palette: ENEMY_PALETTES.moz, segments: 6,
+    phase1: {
+      dmgTable: { handgun: 1.2, shotgun: 5, dualIngrams: 0.5 },
+      rangedAttack: { type: 'handgunBurst', shots: 3, rate: 0.18, telegraph: null },
+      meleeAttack: { type: 'knifeLunge', telegraph: 'lethal', windup: 0.5 },
     },
-    updateLives(player) {
-      const el = document.getElementById('livesIcons');
-      if (!el) return;
-      el.innerHTML = '';
-      for (let i = 0; i < player.lives; i++) { const d = document.createElement('div'); d.className = 'lifeIcon'; el.appendChild(d); }
-    },
-    updateWeaponHud(player) {
-      const w = WEAPONS[player.currentWeapon];
-      const nameEl = document.getElementById('weaponName'); if (nameEl) nameEl.textContent = w.name;
-      const ammoEl = document.getElementById('ammoCount');
-      if (ammoEl) {
-        const a = player.ammo[player.currentWeapon];
-        ammoEl.textContent = (a === Infinity) ? '∞' : Math.max(0, Math.round(a));
-      }
-    },
-    flashWeaponName(text, duration = 1.2) {
-      const el = document.getElementById('weaponFlash');
-      if (!el) return;
-      el.textContent = text; el.classList.add('show');
-      clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), duration * 1000);
-    },
-    updateStealth(player) {
-      const wrap = document.getElementById('stealthWrap'); const fill = document.getElementById('stealthFill');
-      if (wrap) wrap.style.display = 'block';
-      if (fill) fill.style.width = Math.max(0, player.stealth) + '%';
-    },
-    hideStealth() { const wrap = document.getElementById('stealthWrap'); if (wrap) wrap.style.display = 'none'; },
-    updateWaveInfo(text) { const el = document.getElementById('waveInfo'); if (el) el.textContent = text || ''; },
-    showBossBars(bosses) {
-      const wrap = document.getElementById('bossBarsWrap'); if (!wrap) return;
-      wrap.innerHTML = '';
-      for (const b of bosses) {
-        const row = document.createElement('div'); row.className = 'bossBarRow';
-        const name = document.createElement('div'); name.className = 'bossBarName'; name.textContent = b.name;
-        const track = document.createElement('div'); track.className = 'bossBarTrack'; track.id = 'bossTrack_' + b.id;
-        const segs = b.segments || 1;
-        for (let i = 0; i < segs; i++) { const s = document.createElement('div'); s.className = 'bossBarSeg'; track.appendChild(s); }
-        row.appendChild(name); row.appendChild(track); wrap.appendChild(row);
-      }
-    },
-    updateBossBars(bosses) {
-      for (const b of bosses) {
-        const track = document.getElementById('bossTrack_' + b.id); if (!track) continue;
-        const segs = track.children; const segCount = segs.length;
-        const pct = Math.max(0, b.hp / b.maxHp);
-        const filledSegs = Math.round(pct * segCount);
-        for (let i = 0; i < segCount; i++) {
-          segs[segCount - 1 - i].classList.toggle('filled', i < filledSegs);
-        }
-      }
-    },
-    clearBossBars() { const wrap = document.getElementById('bossBarsWrap'); if (wrap) wrap.innerHTML = ''; },
-    showTelegraph(text, duration = 1.0) {
-      const el = document.getElementById('telegraphWarning'); if (!el) return;
-      el.textContent = text; el.classList.add('show');
-      clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), duration * 1000);
-    },
-    showQte(text) { const el = document.getElementById('qtePrompt'); if (!el) return; if (text) { el.textContent = text; el.classList.add('show'); } else { el.classList.remove('show'); } },
-    updateKeybar(keys) {
-      const el = document.getElementById('keybar'); if (!el) return;
-      el.innerHTML = '';
-      for (const k of keys) {
-        const d = document.createElement('div'); d.className = 'keyIcon' + (k.danger ? ' danger' : '');
-        d.textContent = k.label; el.appendChild(d);
-      }
-    },
-    clearKeybar() { const el = document.getElementById('keybar'); if (el) el.innerHTML = ''; },
-    showStageTitle(sub, main, duration = 2.5) {
-      const wrap = document.getElementById('stageTitle'); const subEl = document.getElementById('stageTitleSub'); const mainEl = document.getElementById('stageTitleMain');
-      if (!wrap) return;
-      subEl.textContent = sub || ''; mainEl.textContent = main || '';
-      wrap.classList.add('show');
-      clearTimeout(wrap._t); wrap._t = setTimeout(() => wrap.classList.remove('show'), duration * 1000);
+    phase2: {
+      dmgTable: { handgun: 1.2, shotgun: 5, dualIngrams: 0.5 },
+      rangedAttack: { type: 'ingramBurst', shots: 7, rate: 0.08, telegraph: null },
+      meleeAttack: { type: 'knifeLunge', telegraph: 'lethal', windup: 0.45 },
+      onEnter: { dialogue: true, spawnMooks: { type: 'exosuitMook', count: 4, hp: 40, staggered: true } },
     },
   };
-  global.HUD = HUD;
 
-  Bus.on('hud:flashWeaponName', (d) => HUD.flashWeaponName(d.text, d.duration));
+  const BOSS_JOHN = {
+    id: 'john', name: 'JOHN', maxHp: 200, phase2At: 100,
+    dmgTable: { silenced: 3, shotgun: 6, heavyMG: 0.5 },
+    rangedAttack: null,
+    meleeAttack: { type: 'swordSwipe', telegraph: 'lethal', windup: 0.6, dmg: 30 },
+    phase2Attacks: [
+      { type: 'thrownSword', telegraph: 'lethal', dmg: 25 },
+      { type: 'gunBash', telegraph: 'lethal', dmg: 20 },
+      { type: 'crossover', telegraph: 'dodge', dmg: 28, dodgeKey: ' ' },
+    ],
+  };
 
-  // ================= Enemy instance factory =================
-  let ENEMY_UID = 0;
-  function spawnEnemyInstance(type, spawnSpec) {
-    const palette = ENEMY_PALETTES[type] || ENEMY_PALETTES.soldier;
-    const headwear = ENEMY_HEADWEAR[type] || 'cap';
-    const face = ENEMY_FACE[type] || 'sunglasses';
-    const rig = P3.buildHumanoidRig(palette, { headwear, face });
-    const pose = new P3.PoseController(rig);
-    const def = ENEMY_TYPES[type] || ENEMY_TYPES.soldier;
-    return {
-      id: ++ENEMY_UID, type, rig, pose,
-      hp: def.hp, maxHp: def.hp, def,
-      phase: 'entering', timer: 0,
-      slot: spawnSpec.slot || { x: 480, y: 420 },
-      entrance: spawnSpec.entrance || 'popup',
-      runFrom: spawnSpec.runFrom,
-      screenX: spawnSpec.slot ? spawnSpec.slot.x : 480,
-      screenY: spawnSpec.slot ? spawnSpec.slot.y : 420,
-      scale: 1, exposed: false, fullyExposed: false,
-      armored: !!def.armored, armorBroken: false,
-      dead: false, dying: false, alwaysTargetable: false,
-    };
-  }
-  global.spawnEnemyInstance = spawnEnemyInstance;
+  global.BOSS_DRAVEN = BOSS_DRAVEN;
+  global.BOSS_KORVEN = BOSS_KORVEN;
+  global.BOSS_ARISTOV = BOSS_ARISTOV;
+  global.BOSS_KADE_150 = BOSS_KADE_150;
+  global.BOSS_KADE_75 = BOSS_KADE_75;
+  global.BOSS_KADE_325 = BOSS_KADE_325;
+  global.BOSS_KADE_EXOSUIT_FINAL = BOSS_KADE_EXOSUIT_FINAL;
+  global.BOSS_JOHN = BOSS_JOHN;
 
-  // ================= Encounter Engine =================
-  class EnemyBullet {
-    constructor(start, target, damage, speed = 2200) {
-      this.start = start; this.target = target; this.damage = damage;
-      this.dist = Math.hypot(target.x - start.x, target.y - start.y);
-      this.duration = Math.max(0.08, this.dist / speed);
-      this.t = 0; this.done = false;
-    }
-    update(dt, player) {
-      this.t += dt;
-      if (this.t >= this.duration && !this.done) {
-        this.done = true;
-        if (player.exposed) {
-          player.health -= this.damage;
-          Bus.emit('hud:flashDamage', this.damage);
-          global.Audio3.hurt();
-          if (player.health <= 0) Bus.emit('playerLifeLost');
-        }
-      }
-    }
-  }
-  global.EnemyBullet = EnemyBullet;
+  // ================= Stage 1 Encounters (wave-driven, counts preserved) =================
+  function wave(enemies, afterKills) { return { enemies, afterKills }; }
 
-  class Encounter {
-    constructor(cfg, player) {
-      this.cfg = cfg; this.player = player;
-      this.coverSlots = cfg.coverSlots || defaultCoverSlots();
-      this.waves = cfg.waves || [];
-      this.waveIdx = 0;
-      this.enemies = [];
-      this.bullets = [];
-      this.kills = 0;
-      this.totalToKill = cfg.waves.reduce((s, w) => s + w.enemies.length, 0);
-      this.finished = false;
-      this._spawnWave(0);
-    }
-    _slotFor(i) { return this.coverSlots[i % this.coverSlots.length]; }
-    _spawnWave(idx) {
-      const wave = this.waves[idx]; if (!wave) return;
-      wave.enemies.forEach((spec, i) => {
-        const slot = this._slotFor(i + this.enemies.length);
-        const inst = spawnEnemyInstance(spec.type, { slot, entrance: spec.entrance, runFrom: spec.runFrom });
-        inst.entranceStartY = slot.y;
-        if (spec.entrance === 'dropFromAbove') inst.screenY = slot.y - 260;
-        if (spec.entrance === 'runIn') inst.screenX = spec.runFrom === 'left' ? -340 : 1300;
-        this.enemies.push(inst);
-      });
-      HUD.updateWaveInfo(`ENEMIES: ${this.enemies.filter(e=>!e.dead).length + (this.totalToKill - this.kills - this.enemies.length)} REMAINING`);
-    }
-    _checkWaveTrigger() {
-      for (let i = this.waveIdx + 1; i < this.waves.length; i++) {
-        const w = this.waves[i];
-        if (w.afterKills !== undefined && this.kills >= w.afterKills && i === this.waveIdx + 1) {
-          this.waveIdx = i; this._spawnWave(i);
-        }
-      }
-    }
-    update(dt) {
-      for (const e of this.enemies) this._updateEnemy(e, dt);
-      for (const b of this.bullets) b.update(dt, this.player);
-      this.bullets = this.bullets.filter(b => !b.done);
-      this.enemies = this.enemies.filter(e => !(e.dead && e.timer > 1.0));
-      HUD.updateWaveInfo(`ENEMIES: ${this.totalToKill - this.kills} REMAINING`);
-      if (this.kills >= this.totalToKill && this.enemies.every(e => e.dead)) this.finished = true;
-    }
-    _updateEnemy(e, dt) {
-      e.timer += dt;
-      switch (e.phase) {
-        case 'entering': {
-          const dur = e.entrance === 'dropFromAbove' ? 0.5 : e.entrance === 'runIn' ? 0.6 : 0.3;
-          const f = Math.min(1, e.timer / dur);
-          if (e.entrance === 'dropFromAbove') e.screenY = (e.entranceStartY - 260) + 260 * f;
-          else if (e.entrance === 'runIn') { const fromX = e.runFrom === 'left' ? -340 : 1300; e.screenX = fromX + (e.slot.x - fromX) * f; e.screenY = e.slot.y; }
-          else { e.screenX = e.slot.x; e.screenY = e.slot.y; }
-          e.pose.setState('walk'); e.pose.update(dt);
-          if (f >= 1) { e.phase = 'hidden'; e.timer = 0; e.screenX = e.slot.x; e.screenY = e.slot.y; }
-          break;
-        }
-        case 'hidden': {
-          e.exposed = false; e.pose.setState('idle'); e.pose.update(dt);
-          if (e.def.melee) { e.phase = 'exposed'; e.timer = 0; e.alwaysTargetable = true; break; }
-          if (e.timer > (0.5 + Math.random() * 0.8)) { e.phase = 'exposed'; e.timer = 0; e.firedThisExpose = false; }
-          break;
-        }
-        case 'repositioning': {
-          e.exposed = false; e.pose.setState('walk'); e.pose.update(dt);
-          if (e.timer > 0.7) { e.phase = 'hidden'; e.timer = 0; }
-          break;
-        }
-        case 'exposed':
-        case 'fullyExposed': {
-          e.exposed = true; e.fullyExposed = (e.phase === 'fullyExposed');
-          e.pose.setState('aim'); e.pose.update(dt);
-          const fireDelay = e.def.fireDelayBase * (e.fullyExposed ? 0.75 : 1);
-          const exposeDuration = e.def.exposeDurationBase * (e.fullyExposed ? 1.4 : 1);
-          if (!e.def.melee && !e.firedThisExpose && e.timer > fireDelay) {
-            e.firedThisExpose = true;
-            const target = { x: PLAYER_STAND_POINT.x + (Math.random() * 40 - 20), y: PLAYER_STAND_POINT.y };
-            this.bullets.push(new EnemyBullet({ x: e.screenX, y: e.screenY }, target, 10));
-          }
-          if (e.def.melee) {
-            if (e.timer > 2.2) { this.player.health -= 20; Bus.emit('hud:flashDamage', 20); global.Audio3.hurt(); if (this.player.health <= 0) Bus.emit('playerLifeLost'); e.timer = 0; }
-          } else if (e.timer > exposeDuration) {
-            const roll = Math.random();
-            e.timer = 0;
-            if (roll < 0.45) e.phase = 'hidden';
-            else if (roll < 0.75) e.phase = 'fullyExposed';
-            else e.phase = 'repositioning';
-          }
-          break;
-        }
-        case 'dying': {
-          e.pose.setState('death'); e.pose.update(dt); e.exposed = false;
-          if (e.timer > 0.8) { e.phase = 'dead'; e.dead = true; e.timer = 0; }
-          break;
-        }
-        case 'dead': break;
-      }
-    }
-    registerHit(enemy, zone) {
-      if (enemy.phase === 'dying' || enemy.phase === 'dead') return;
-      if (zone === 'armor') { enemy.armorBroken = false; global.Audio3.armorClang(); HUD.showTelegraph('ARMORED — AIM LOWER!', 1.0); return; }
-      let dmg = zone === 'head' ? enemy.hp : 1;
-      if (enemy.def.instaKill) dmg = enemy.hp;
-      enemy.hp -= dmg;
-      global.Audio3.hit();
-      if (enemy.hp <= 0) {
-        enemy.phase = 'dying'; enemy.timer = 0; enemy.exposed = false;
-        this.kills++;
-        this.player.score += zone === 'head' ? enemy.def.headshotPoints : enemy.def.points;
-        if (enemy.type === 'commander') Bus.emit('commanderAmmoDrop');
-        this._checkWaveTrigger();
-      }
-    }
-    getTargets() { return this.enemies.filter(e => !e.dead); }
-  }
-  global.Encounter = Encounter;
+  const STAGE1_ENCOUNTERS = [
+    { id: 'coverA', bg: 'Dockside Containers', waves: [wave(fixedEnemies('soldier', 'soldier', 'soldier', 'sharpshooter'))] },
+    { id: 'coverB', bg: 'Loading Crane', waves: [
+        wave(fixedEnemies('soldier', 'soldier', 'soldier', 'sharpshooter')),
+        wave([{ type: 'meleeman', entrance: 'dropFromAbove' }, ...randomEnemies(5)], 3),
+    ]},
+    { id: 'coverC', bg: 'Warehouse Row', waves: [
+        wave(randomEnemies(8)),
+        wave(randomEnemies(12), 6),
+    ]},
+    { id: 'stairsTurn1', bg: 'Stairwell — Lower', waves: [wave(randomEnemies(6))] },
+    { id: 'stairsAbove1', bg: 'Stairwell — Upper', waves: [wave(randomEnemies(7))] },
+    { id: 'stairsTurn2', bg: 'Stairwell — Lower', waves: [wave(randomEnemies(6))] },
+    { id: 'stairsAbove2', bg: 'Stairwell — Upper', waves: [wave(randomEnemies(7))] },
+    { id: 'stairsTurn3', bg: 'Stairwell — Lower', waves: [wave(randomEnemies(6))] },
+    { id: 'stairsAbove3', bg: 'Stairwell — Upper', waves: [wave(randomEnemies(7))] },
+    { id: 'hangarPillar', bg: 'Hangar Pillars', waves: [
+        wave(randomEnemies(10)),
+        wave([
+          { type: 'meleeman', entrance: 'dropFromAbove' }, { type: 'meleeman', entrance: 'dropFromAbove' },
+          { type: 'meleeman', entrance: 'dropFromAbove' }, { type: 'meleeman', entrance: 'dropFromAbove' },
+          { type: 'meleeman', entrance: 'dropFromAbove' },
+          { type: 'commander', entrance: 'runIn', runFrom: 'left' },
+          { type: 'sharpshooter', entrance: 'popup' }, { type: 'sharpshooter', entrance: 'popup' },
+        ], 10),
+    ]},
+    { id: 'barrels', bg: 'Fuel Barrel Yard', waves: [
+        wave(randomEnemies(14)),
+        wave(randomEnemies(16), 14),
+        wave(randomEnemies(10), 30),
+    ]},
+  ];
+  global.STAGE1_ENCOUNTERS = STAGE1_ENCOUNTERS;
 
-  function defaultCoverSlots() {
-    return [
-      { x: 180, y: 420 }, { x: 320, y: 410 }, { x: 480, y: 400 }, { x: 640, y: 410 }, { x: 780, y: 420 },
-      { x: 250, y: 380 }, { x: 710, y: 380 },
-    ];
-  }
-  global.defaultCoverSlots = defaultCoverSlots;
+  // ================= Dialogue shorthand =================
+  const D = (speaker, text, expr) => [speaker, text, expr || 'neutral'];
 
-  // ================= Boss Engine =================
-  class BossFight {
-    constructor(cfg, player, phaseKey = 'phase1') {
-      this.cfg = cfg; this.player = player;
-      this.hp = cfg.maxHp; this.maxHp = cfg.maxHp;
-      this.phaseKey = phaseKey;
-      this.phase2Triggered = false;
-      this.palette = cfg.palette || ENEMY_PALETTES.commander;
-      this.rig = P3.buildHumanoidRig(this.palette, { headwear: 'none', face: 'none', aimArm: cfg.aimArm || 'right' });
-      this.pose = new P3.PoseController(this.rig);
-      this.screenX = 480; this.screenY = 380; this.scale = 1.3;
-      this.exposed = true; this.alwaysTargetable = true;
-      this.timer = 0; this.attackTimer = 0; this.attackCooldown = 1.5;
-      this.bullets = []; this.dead = false; this.dying = false;
-      this.mode = 'idle';
-      this.leapTimer = 0;
-      this.id = cfg.id; this.name = cfg.name || cfg.id;
-      this.segments = cfg.segments || 1;
-      this.weakpoints = cfg.weakpoints || null;
-      this.minions = [];
-    }
-    get activePhase() { return this.cfg[this.phaseKey] || this.cfg; }
-    update(dt) {
-      this.timer += dt; this.attackTimer += dt;
-      if (this.dying) { this.pose.setState('death'); this.pose.update(dt); if (this.timer > 1.2) this.dead = true; return; }
-      this.pose.setState(this.mode === 'attacking' ? 'aim' : 'idle'); this.pose.update(dt);
+  // ================= Sequence Node builders =================
+  function dlg(lines, bg) { return { type: 'dialogue', lines, bg }; }
+  function title(sub, main) { return { type: 'stageTitle', sub, main }; }
+  function encounter(cfg) { return { type: 'encounter', ...cfg }; }
+  function boss(cfg, bg) { return { type: 'boss', cfg, bg }; }
+  function qte(cfg) { return { type: 'qte', ...cfg }; }
+  function defense(cfg) { return { type: 'defense', ...cfg }; }
 
-      if (this.cfg.movement === 'leap') {
-        this.leapTimer += dt;
-        const [a, b] = this.cfg.leapCooldown || [1.8, 3.0];
-        if (this.leapTimer > (a + Math.random() * (b - a))) {
-          this.leapTimer = 0;
-          const spots = [180, 340, 620, 780];
-          this.screenX = spots[Math.floor(Math.random() * spots.length)];
-          this.vulnerableUntil = this.timer + (this.cfg.vulnerabilityWindowAfterLanding || 0);
-        }
-      } else {
-        this.screenX = 480 + Math.sin(this.timer * 0.8) * 60;
-      }
+  // ================= Campaign Sequence (Stage 1 -> Draven -> Korven -> Branch Select) =================
+  const CAMPAIGN_SEQUENCE = [
+    title('MISSION 01', 'DOCKSIDE INFILTRATION'),
+    dlg([
+      D('OVERWATCH', "Ghost, you're a go. Hostiles report says this whole dockyard is Draven's staging ground.", 'neutral'),
+      D('GHOST', "Copy, Overwatch. Moving in. Let's make some noise.", 'smug'),
+    ]),
+    encounter(STAGE1_ENCOUNTERS[0]),
+    encounter(STAGE1_ENCOUNTERS[1]),
+    dlg([ D('OVERWATCH', "That crane crew won't be reporting in. Keep pushing toward the warehouse.", 'neutral') ]),
+    encounter(STAGE1_ENCOUNTERS[2]),
+    title('', 'STAIRWELL ASCENT'),
+    encounter(STAGE1_ENCOUNTERS[3]),
+    encounter(STAGE1_ENCOUNTERS[4]),
+    encounter(STAGE1_ENCOUNTERS[5]),
+    encounter(STAGE1_ENCOUNTERS[6]),
+    encounter(STAGE1_ENCOUNTERS[7]),
+    encounter(STAGE1_ENCOUNTERS[8]),
+    dlg([ D('OVERWATCH', "You're closing in on the hangar. Draven knows you're coming — expect everything he's got.", 'angry') ]),
+    encounter(STAGE1_ENCOUNTERS[9]),
+    dlg([ D('GHOST', "That's the last of the welcoming committee. On to the fuel yard.", 'neutral') ]),
+    encounter(STAGE1_ENCOUNTERS[10]),
+    title('BOSS', 'COMMANDER DRAVEN'),
+    dlg([
+      D('DRAVEN', "You've cost me a lot of good men tonight, Agent.", 'angry'),
+      D('GHOST', "Good is a strong word for what I just walked through.", 'smug'),
+    ], 'Hangar Bay'),
+    boss(BOSS_DRAVEN, 'Hangar Bay'),
+    dlg([
+      D('DRAVEN', "...You'll regret this. Korven's not going to be as polite as me.", 'hurt'),
+      D('GHOST', "Picked up a shotgun off him. Guess he won't need it anymore.", 'smug'),
+      D('OVERWATCH', "Nice work. Draven's dead. But that was just the gate guard — Korven's waiting at the inner compound.", 'neutral'),
+    ]),
+    title('MISSION 02', 'INNER COMPOUND'),
+    dlg([
+      D('KORVEN', "So you're the one making all this racket. Ace Korven. Try to keep up.", 'smug'),
+    ], 'Inner Compound'),
+    boss(BOSS_KORVEN, 'Inner Compound'),
+    dlg([
+      D('KORVEN', "Heavy gear's no good to me now... take it. Won't do you much good either, agent.", 'hurt'),
+      D('OVERWATCH', "Korven's down. We stripped his heli gunship inventory — you've got dual Ingrams now, but that MG is toast.", 'neutral'),
+      D('GHOST', "Noted. What's next?", 'neutral'),
+      D('OVERWATCH', "Three ways into the main facility. Your call, Ghost.", 'neutral'),
+    ]),
+    { type: 'branchChoice' },
+  ];
+  global.CAMPAIGN_SEQUENCE = CAMPAIGN_SEQUENCE;
 
-      if (!this.phase2Triggered && this.cfg.phase2At !== undefined && this.hp <= this.cfg.phase2At) {
-        this.phase2Triggered = true; this.phaseKey = 'phase2';
-        Bus.emit('bossPhase2', this.cfg);
-        if (this.activePhase.onEnter && this.activePhase.onEnter.spawnMooks) {
-          const spec = this.activePhase.onEnter.spawnMooks;
-          this._spawnMooks(spec);
-        }
-      }
+  // ================= Heli QTE + Defense configs =================
+  const HELI_QTE_CFG = { markers: 9, duration: 6.0, keys: ['w', 'a', 's', 'd'], perMarker: 0.65 };
+  const PLANE_DEFENSE_CFG = { duration: 30, leftEngine: 90, rightEngine: 85, scriptedEnd: true };
+  const TURRET_DEFENSE_CFG = { duration: 25, scriptedEnd: false };
+  global.HELI_QTE_CFG = HELI_QTE_CFG;
+  global.PLANE_DEFENSE_CFG = PLANE_DEFENSE_CFG;
+  global.TURRET_DEFENSE_CFG = TURRET_DEFENSE_CFG;
 
-      if (this.attackTimer > this.attackCooldown && !this.dying) {
-        this.attackTimer = 0; this.attackCooldown = 1.6 + Math.random() * 1.2;
-        this._doAttack();
-      }
-      for (const b of this.bullets) b.update(dt, this.player);
-      this.bullets = this.bullets.filter(b => !b.done);
-      for (const m of this.minions) this._updateMinion(m, dt);
-      this.minions = this.minions.filter(m => !(m.dead && m.timer > 1));
-    }
-    _spawnMooks(spec) {
-      for (let i = 0; i < spec.count; i++) {
-        const inst = spawnEnemyInstance('exosuitMook', { slot: { x: 160 + i * 220, y: 410 } });
-        inst.screenY = -100; inst.spawnDelay = spec.staggered ? i * 1.0 : 0;
-        inst.phase = 'minionDrop'; inst.timer = -inst.spawnDelay;
-        this.minions.push(inst);
-      }
-    }
-    _updateMinion(m, dt) {
-      m.timer += dt;
-      if (m.timer < 0) return;
-      if (m.phase === 'minionDrop') {
-        const f = Math.min(1, m.timer / 0.5);
-        m.screenY = -100 + (m.slot.y + 100) * f;
-        m.exposed = true; m.alwaysTargetable = true;
-        m.pose.setState('walk'); m.pose.update(dt);
-        if (f >= 1) { m.phase = 'rush'; m.timer = 0; }
-      } else if (m.phase === 'rush') {
-        m.pose.setState('walk'); m.pose.update(dt);
-        if (m.timer > 2.0) {
-          this.player.health -= 15; Bus.emit('hud:flashDamage', 15); global.Audio3.hurt();
-          if (this.player.health <= 0) Bus.emit('playerLifeLost');
-          m.timer = 0;
-        }
-      } else if (m.phase === 'dying') {
-        m.pose.setState('death'); m.pose.update(dt);
-        if (m.timer > 0.8) { m.dead = true; m.phase = 'dead'; }
-      }
-    }
-    registerHitMinion(m, zone) {
-      if (m.phase === 'dying' || m.phase === 'dead') return;
-      m.hp -= zone === 'head' ? m.hp : 8;
-      global.Audio3.hit();
-      if (m.hp <= 0) { m.phase = 'dying'; m.timer = 0; m.exposed = false; this.player.score += 150; }
-    }
-    _doAttack() {
-      const phase = this.activePhase;
-      const atk = phase.meleeAttack || phase.rangedAttack;
-      if (!atk) return;
-      Bus.emit('bossTelegraph', { type: atk.telegraph || 'lethal', boss: this });
-      global.Audio3.bossRoar();
-      this.mode = 'attacking';
-      setTimeout(() => { this.mode = 'idle'; }, 600);
-      if (atk === phase.rangedAttack) {
-        const shots = atk.shots || 1;
-        for (let i = 0; i < shots; i++) {
-          setTimeout(() => {
-            if (this.dying) return;
-            const target = { x: PLAYER_STAND_POINT.x + (Math.random() * 60 - 30), y: PLAYER_STAND_POINT.y };
-            this.bullets.push(new EnemyBullet({ x: this.screenX, y: this.screenY }, target, 8));
-          }, i * (atk.rate || 0.15) * 1000);
-        }
-      } else {
-        setTimeout(() => {
-          if (this.dying || !this.player.exposed) return;
-          this.player.health -= 20; Bus.emit('hud:flashDamage', 20); global.Audio3.hurt();
-          if (this.player.health <= 0) Bus.emit('playerLifeLost');
-        }, (atk.windup || 0.5) * 1000);
-      }
-    }
-    registerHit(zone, weapon) {
-      if (this.dying) return;
-      const dmgTable = this.activePhase.dmgTable || this.cfg.dmgTable || {};
-      let dmg = dmgTable[weapon] !== undefined ? dmgTable[weapon] : 1;
-      if (zone === 'head') dmg *= 1.5;
-      if (this.vulnerableUntil && this.timer < this.vulnerableUntil) dmg *= 1.5;
-      this.hp -= dmg;
-      global.Audio3.hit();
-      HUD.updateBossBars([this]);
-      if (this.hp <= 0) {
-        this.hp = 0; this.dying = true; this.timer = 0;
-        Bus.emit('bossDefeated', this.cfg);
-        if (this.cfg.onDeath) this.cfg.onDeath(this.player);
-      }
-    }
-    getAllTargets() { const t = [this]; return t.concat(this.minions.filter(m => !m.dead)); }
-  }
-  global.BossFight = BossFight;
+  // ================= Branch Routes =================
+  const BRANCH_ROUTES = {
+    A: [
+      title('ROUTE A', 'FRONTAL ASSAULT'),
+      dlg([
+        D('OVERWATCH', "Route A is a straight line through Aristov's chemical wing. No finesse option here, Ghost.", 'neutral'),
+        D('GHOST', "Finesse was never really my thing.", 'smug'),
+      ]),
+      dlg([
+        D('ARISTOV', "Ah, a volunteer! Do you know how long I've waited for someone to test the FULL dose of Pale Horse?", 'smug'),
+        D('GHOST', "Pale what now?", 'surprised'),
+        D('ARISTOV', "Pale Horse! My compliance compound. One whiff and you'll be helping me carry boxes and thanking me for the privilege. Mostly it's for... difficult clients. And difficult agents.", 'smug'),
+        D('GHOST', "I'll pass, thanks.", 'angry'),
+      ], 'Chemical Wing'),
+      boss(BOSS_ARISTOV, 'Chemical Wing'),
+      dlg([ D('ARISTOV', "Ugh — fine! FINE! Tell Kade I said he owes me a new coat!", 'hurt') ]),
+      title('', 'HELICOPTER PURSUIT'),
+      qte(HELI_QTE_CFG),
+      title('BOSS', 'VIKTOR KADE'),
+      dlg([
+        D('KADE', "Draven, Korven, now Aristov. You're an expensive problem, Agent.", 'angry'),
+      ]),
+      boss(BOSS_KADE_150, 'Rooftop'),
+      dlg([ D('KADE', "You're not done with me yet.", 'hurt') ]),
+      title('', 'MECH BAY'),
+      qte({ markers: 6, duration: 5.0, keys: ['w', 'a', 's', 'd'], perMarker: 0.7, context: 'mechEscape' }),
+      dlg([ D('KADE', "Let's finish this, Agent.", 'angry') ]),
+      boss(BOSS_KADE_75, 'Mech Bay'),
+      { type: 'end', title: 'ROUTE A COMPLETE' },
+    ],
+    B: [
+      title('ROUTE B', 'EXTENDED SIEGE'),
+      dlg([
+        D('OVERWATCH', "Route B takes you through the whole east wing. It's longer, Ghost, but Kade won't have backup waiting.", 'neutral'),
+      ]),
+      title('BOSS', 'VIKTOR KADE'),
+      dlg([ D('KADE', "You picked the long way. Smart. Won't save you.", 'smug') ]),
+      boss(BOSS_KADE_325, 'East Wing Atrium'),
+      { type: 'end', title: 'ROUTE B COMPLETE' },
+    ],
+    C: [
+      title('ROUTE C', 'SIDE ENTRANCE'),
+      dlg([
+        D('OVERWATCH', "Route C is the quiet way in. Should be lighter resistance, Ghost — but Kade's final line of defense is still waiting.", 'neutral'),
+      ]),
+      title('BOSS', 'VIKTOR KADE'),
+      dlg([
+        D('KADE', "You picked the side door. Cute. Doesn't matter — say hello to the MOZ MK-II.", 'smug'),
+        D('GHOST', "That a new cologne?", 'smug'),
+        D('KADE', "It's an exosuit, you idiot.", 'angry'),
+      ], 'Side Loading Bay'),
+      boss(BOSS_KADE_EXOSUIT_FINAL, 'Side Loading Bay'),
+      { type: 'end', title: 'ROUTE C COMPLETE' },
+    ],
+  };
+  global.BRANCH_ROUTES = BRANCH_ROUTES;
 
-  // ================= Aerial Target System (shared by plane/turret defense) =================
-  class AerialTargetSystem {
-    constructor(opts = {}) {
-      this.spawnRate = opts.spawnRate || 1.4;
-      this.spawnTimer = 0;
-      this.targets = [];
-      this.palette = opts.palette || { body: '#664444', accent: '#332222', glass: '#ffaa77' };
-      this.onLeak = opts.onLeak || (() => {});
-      this.speed = opts.speed || 160;
-    }
-    update(dt) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.spawnTimer = this.spawnRate * (0.7 + Math.random() * 0.6);
-        const fromLeft = Math.random() < 0.5;
-        this.targets.push({
-          id: Math.random(), x: fromLeft ? -80 : 1040, y: 100 + Math.random() * 200,
-          vx: fromLeft ? this.speed : -this.speed, hp: 2, dead: false, exposed: true, alwaysTargetable: true,
-          scale: 0.8, screenX: 0, screenY: 0, mesh: P3.buildFighterPlaneMesh(this.palette), bank: 0,
-        });
-      }
-      for (const t of this.targets) {
-        t.x += t.vx * dt; t.screenX = t.x; t.screenY = t.y; t.bank = Math.sin(performance.now() / 300) * 0.1;
-        if ((t.vx > 0 && t.x > 1040) || (t.vx < 0 && t.x < -80)) { t.dead = true; this.onLeak(); }
-      }
-      this.targets = this.targets.filter(t => !t.dead);
-    }
-    registerHit(target) {
-      target.hp -= 1;
-      global.Audio3.hit();
-      if (target.hp <= 0) { target.dead = true; global.Audio3.explosion(); }
-    }
-    getTargets() { return this.targets; }
-  }
-  global.AerialTargetSystem = AerialTargetSystem;
-
-  // ================= Stealth helpers =================
-  function stealthDrainForShot(weaponKey) {
-    const w = WEAPONS[weaponKey];
-    if (w.silent) return 0;
-    return (w.maxAmmo === Infinity) ? 12 : 8;
-  }
-  global.stealthDrainForShot = stealthDrainForShot;
+  // ================= Special Mission: John's Illegals =================
+  const SPECIAL_MISSION_SEQUENCE = [
+    dlg([
+      D('OVERWATCH', "This one's off the books, Ghost. 'John's Illegals' — black-market arms storefront. No backup, no noise.", 'neutral'),
+      D('GHOST', "Define 'no noise.'", 'neutral'),
+      D('OVERWATCH', "Silenced only. Anything louder and the whole building knows you're there.", 'angry'),
+    ]),
+    { type: 'weaponSelect' },
+    title('STEALTH MISSION', 'ENTRANCE HALL'),
+    encounter({ id: 'entranceHall', bg: 'Entrance Hall', waves: [wave(fixedEnemies('soldier', 'soldier'))] }),
+    title('', 'GUARD ROOM'),
+    encounter({ id: 'guardRoom', bg: 'Guard Room', waves: [wave(fixedEnemies('soldier', 'sharpshooter', 'soldier'))] }),
+    title('', 'ARMORY CORRIDOR'),
+    encounter({ id: 'armoryCorridor', bg: 'Armory Corridor', waves: [wave(fixedEnemies('soldier', 'soldier', 'machinegunner'))] }),
+    title('', 'UPPER LANDING'),
+    encounter({ id: 'upperLanding', bg: 'Upper Landing', waves: [wave(fixedEnemies('soldier', 'sharpshooter'))] }),
+    dlg([
+      D('JOHN', "Well now. Didn't think anyone would make it this far without tripping an alarm.", 'surprised'),
+      D('GHOST', "Your inventory's looking a little light. I helped myself on the way up.", 'smug'),
+      D('JOHN', "Funny. Won't matter in a minute.", 'angry'),
+    ], 'Penthouse Office'),
+    boss(BOSS_JOHN, 'Penthouse Office'),
+    dlg([
+      D('JOHN', "...This wasn't supposed to go like this.", 'sad'),
+      D('OVERWATCH', "John's Illegals is finished, Ghost. Good work.", 'neutral'),
+    ]),
+    { type: 'end', title: "ILLEGALS DISMANTLED" },
+  ];
+  global.SPECIAL_MISSION_SEQUENCE = SPECIAL_MISSION_SEQUENCE;
 
 })(window);
