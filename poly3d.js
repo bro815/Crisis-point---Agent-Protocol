@@ -1,4 +1,4 @@
-// js/poly3d.js
+// poly3d.js
 // Minimal low-poly 3D engine: vector math, geometry, humanoid/mech rigs, rendering.
 (function (global) {
   const P3 = {};
