@@ -382,6 +382,3 @@
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-
-  HUD.updateHealth(player); HUD.updateLives(player); HUD.updateWeaponHud(player);
-})();
