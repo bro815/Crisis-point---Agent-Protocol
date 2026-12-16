@@ -14,7 +14,7 @@
   let currentScene = null; // { type, update(dt), render(), handleShoot(x,y), handleKey(key) }
   let lastTime = performance.now();
   let activeBg = '';
-  let dialogueActive = false; // NEW: true while a dialogue box is on screen
+  let dialogueActive = false;
 
   // ---- Input ----
   canvas.addEventListener('mousemove', (e) => {
@@ -26,7 +26,7 @@
   });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (dialogueActive) return; // NEW: don't fire the gun while a briefing line is showing
+    if (dialogueActive) return;
     player.exposed = true;
     tryFire();
   });
@@ -134,45 +134,53 @@
   function runDialogue(lines, bg, onDone) {
     activeBg = bg || activeBg;
     dialogueBox.style.display = 'flex';
-    dialogueActive = true; // NEW: block gunfire + tell the fire handler dialogue owns input
+    dialogueActive = true;
 
     const hintEl = document.getElementById('dialogueHint');
-    if (hintEl) hintEl.textContent = 'Click, press SPACE, ENTER, or E to continue'; // NEW: visible hint
+    if (hintEl) hintEl.textContent = 'Click, press SPACE, ENTER, or E to continue (auto-advances in 5s)';
 
     let idx = 0;
+    let autoTimer = null;
+
+    function clearAutoTimer() {
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+    }
+
+    function endDialogue() {
+      clearAutoTimer();
+      dialogueBox.style.display = 'none';
+      dialogueActive = false;
+      document.removeEventListener('mousedown', advanceHandler);
+      window.removeEventListener('keydown', advanceHandler);
+      onDone();
+    }
+
     function showLine() {
-      if (idx >= lines.length) {
-        dialogueBox.style.display = 'none';
-        dialogueActive = false; // NEW: re-enable normal firing
-        onDone();
-        return;
-      }
+      clearAutoTimer();
+      if (idx >= lines.length) { endDialogue(); return; }
       const [speaker, text, expr] = lines[idx];
       document.getElementById('dialogueSpeaker').textContent = speaker;
       document.getElementById('dialogueText').textContent = text;
       drawPortrait(speaker, expr);
       if (typeof punchPortraitZoom === 'function') punchPortraitZoom();
       idx++;
+      // NEW: auto-advance this line after 5 seconds if the player doesn't click/press a key first
+      autoTimer = setTimeout(showLine, 5000);
     }
+
     function advanceHandler(e) {
       if (e) {
         if (e.type === 'keydown') {
           const key = e.key.toLowerCase();
-          if (key !== ' ' && key !== 'enter' && key !== 'e') return; // NEW: accept 3 keys instead of 1
+          if (key !== ' ' && key !== 'enter' && key !== 'e') return;
           e.preventDefault();
         } else if (e.type === 'mousedown' && e.button !== 0) {
-          return; // ignore right/middle click
+          return;
         }
       }
       showLine();
-      if (idx >= lines.length) {
-        document.removeEventListener('mousedown', advanceHandler); // NEW: matches document listener below
-        window.removeEventListener('keydown', advanceHandler);
-      }
     }
-    // NEW: listen on `document`, not `canvas` — #dialogueBox sits on top of the canvas,
-    // so a click on it never reaches a canvas-only listener. `document` is an ancestor
-    // of everything on the page, so the click still bubbles up and gets caught here.
+
     document.addEventListener('mousedown', advanceHandler);
     window.addEventListener('keydown', advanceHandler);
     showLine();
@@ -248,7 +256,6 @@
       handleShoot(x, y) {
         const hit = resolveShot(x, y, enc.getTargets());
         if (hit) enc.registerHit(hit.enemy, hit.zone);
-        // Stealth drain if in a stealth-flagged scene
         if (cfg.stealth) {
           const drain = stealthDrainForShot(player.currentWeapon);
           if (drain > 0) { player.stealth -= drain; HUD.updateStealth(player); }
@@ -324,7 +331,7 @@
           HUD.showQte(''); HUD.clearKeybar();
           currentScene = null;
           Audio3.fail();
-          setTimeout(onDone, 300); // continue anyway (dual boss heli scene elided in this build)
+          setTimeout(onDone, 300);
         } else if (markerIdx >= cfg.markers) {
           HUD.showQte(''); HUD.clearKeybar();
           currentScene = null;
