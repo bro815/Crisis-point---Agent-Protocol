@@ -14,6 +14,7 @@
   let currentScene = null; // { type, update(dt), render(), handleShoot(x,y), handleKey(key) }
   let lastTime = performance.now();
   let activeBg = '';
+  let dialogueActive = false; // NEW: true while a dialogue box is on screen
 
   // ---- Input ----
   canvas.addEventListener('mousemove', (e) => {
@@ -25,6 +26,7 @@
   });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    if (dialogueActive) return; // NEW: don't fire the gun while a briefing line is showing
     player.exposed = true;
     tryFire();
   });
@@ -132,9 +134,19 @@
   function runDialogue(lines, bg, onDone) {
     activeBg = bg || activeBg;
     dialogueBox.style.display = 'flex';
+    dialogueActive = true; // NEW: block gunfire + tell the fire handler dialogue owns input
+
+    const hintEl = document.getElementById('dialogueHint');
+    if (hintEl) hintEl.textContent = 'Click, press SPACE, ENTER, or E to continue'; // NEW: visible hint
+
     let idx = 0;
     function showLine() {
-      if (idx >= lines.length) { dialogueBox.style.display = 'none'; onDone(); return; }
+      if (idx >= lines.length) {
+        dialogueBox.style.display = 'none';
+        dialogueActive = false; // NEW: re-enable normal firing
+        onDone();
+        return;
+      }
       const [speaker, text, expr] = lines[idx];
       document.getElementById('dialogueSpeaker').textContent = speaker;
       document.getElementById('dialogueText').textContent = text;
@@ -143,14 +155,25 @@
       idx++;
     }
     function advanceHandler(e) {
-      if (e && e.type === 'keydown' && e.key !== ' ') return;
+      if (e) {
+        if (e.type === 'keydown') {
+          const key = e.key.toLowerCase();
+          if (key !== ' ' && key !== 'enter' && key !== 'e') return; // NEW: accept 3 keys instead of 1
+          e.preventDefault();
+        } else if (e.type === 'mousedown' && e.button !== 0) {
+          return; // ignore right/middle click
+        }
+      }
       showLine();
       if (idx >= lines.length) {
-        canvas.removeEventListener('mousedown', advanceHandler);
+        document.removeEventListener('mousedown', advanceHandler); // NEW: matches document listener below
         window.removeEventListener('keydown', advanceHandler);
       }
     }
-    canvas.addEventListener('mousedown', advanceHandler);
+    // NEW: listen on `document`, not `canvas` — #dialogueBox sits on top of the canvas,
+    // so a click on it never reaches a canvas-only listener. `document` is an ancestor
+    // of everything on the page, so the click still bubbles up and gets caught here.
+    document.addEventListener('mousedown', advanceHandler);
     window.addEventListener('keydown', advanceHandler);
     showLine();
   }
@@ -382,3 +405,6 @@
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
+
+  HUD.updateHealth(player); HUD.updateLives(player); HUD.updateWeaponHud(player);
+})();
