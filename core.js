@@ -106,6 +106,12 @@
   global.ENEMY_TYPES = ENEMY_TYPES;
   global.RANDOM_ENEMY_POOL = RANDOM_ENEMY_POOL;
 
+  // ================= Close-range presentation constant =================
+  // Time-Crisis-style "in your face" distance. Shared by spawnEnemyInstance (hit-test scale)
+  // and main.js (visual render scale) so what you SEE always matches what you can SHOOT.
+  const CLOSE_RANGE_SCALE = 1.4;
+  global.CLOSE_RANGE_SCALE = CLOSE_RANGE_SCALE;
+
   // ---- Wave helper generators (used by campaign.js data) ----
   function randomEnemies(n, opts = {}) {
     const out = [];
@@ -162,7 +168,7 @@
   global.PLAYER_STAND_POINT = PLAYER_STAND_POINT;
 
   function resolveShot(mx, my, targets) {
-    const RANGE = 60, HEAD_R = 15, BODY_R = 38;
+    const HEAD_R = 15, BODY_R = 38;
     let best = null, bestD = Infinity;
     for (const t of targets) {
       if (!t.exposed && !t.alwaysTargetable) continue;
@@ -178,8 +184,10 @@
         best = { enemy: t, zone }; bestD = dBody;
       }
     }
-    if (best && bestD <= RANGE) return best;
-    return null;
+    // NOTE: previously there was a flat RANGE:60 cutoff here that silently rejected
+    // valid body-hits on anything scaled above ~1.58 (bosses!). Removed — the per-zone
+    // radius checks above already do the real gating, scaled correctly per target.
+    return best;
   }
   global.resolveShot = resolveShot;
 
@@ -282,11 +290,12 @@
       hp: def.hp, maxHp: def.hp, def,
       phase: 'entering', timer: 0,
       slot: spawnSpec.slot || { x: 480, y: 420 },
+      slotIndex: (spawnSpec.slotIndex !== undefined) ? spawnSpec.slotIndex : -1,
       entrance: spawnSpec.entrance || 'popup',
       runFrom: spawnSpec.runFrom,
       screenX: spawnSpec.slot ? spawnSpec.slot.x : 480,
       screenY: spawnSpec.slot ? spawnSpec.slot.y : 420,
-      scale: 1, exposed: false, fullyExposed: false,
+      scale: CLOSE_RANGE_SCALE, exposed: false, fullyExposed: false,
       armored: !!def.armored, armorBroken: false,
       dead: false, dying: false, alwaysTargetable: false,
     };
@@ -294,8 +303,11 @@
   global.spawnEnemyInstance = spawnEnemyInstance;
 
   // ================= Encounter Engine =================
+  const ENEMY_BULLET_SPEED = 900; // px/sec — slow enough to see & react to.
+  global.ENEMY_BULLET_SPEED = ENEMY_BULLET_SPEED;
+
   class EnemyBullet {
-    constructor(start, target, damage, speed = 2200) {
+    constructor(start, target, damage, speed = ENEMY_BULLET_SPEED) {
       this.start = start; this.target = target; this.damage = damage;
       this.dist = Math.hypot(target.x - start.x, target.y - start.y);
       this.duration = Math.max(0.08, this.dist / speed);
@@ -329,18 +341,30 @@
       this.finished = false;
       this._spawnWave(0);
     }
-    _slotFor(i) { return this.coverSlots[i % this.coverSlots.length]; }
+    // Picks a slot index not currently used by any living enemy.
+    // Falls back to a random slot (with jitter applied by the caller) if all are busy —
+    // this prevents the old bug where many enemies could land on the exact same pixel spot.
+    _pickFreeSlotIndex() {
+      const busy = new Set(this.enemies.filter(e => !e.dead).map(e => e.slotIndex));
+      for (let i = 0; i < this.coverSlots.length; i++) {
+        if (!busy.has(i)) return i;
+      }
+      return Math.floor(Math.random() * this.coverSlots.length);
+    }
     _spawnWave(idx) {
       const wave = this.waves[idx]; if (!wave) return;
-      wave.enemies.forEach((spec, i) => {
-        const slot = this._slotFor(i + this.enemies.length);
-        const inst = spawnEnemyInstance(spec.type, { slot, entrance: spec.entrance, runFrom: spec.runFrom });
+      wave.enemies.forEach((spec) => {
+        const slotIdx = this._pickFreeSlotIndex();
+        const base = this.coverSlots[slotIdx];
+        // Small random jitter = extra safety net so reused/fallback slots never perfectly overlap.
+        const slot = { x: base.x + (Math.random() * 24 - 12), y: base.y };
+        const inst = spawnEnemyInstance(spec.type, { slot, slotIndex: slotIdx, entrance: spec.entrance, runFrom: spec.runFrom });
         inst.entranceStartY = slot.y;
         if (spec.entrance === 'dropFromAbove') inst.screenY = slot.y - 260;
         if (spec.entrance === 'runIn') inst.screenX = spec.runFrom === 'left' ? -340 : 1300;
         this.enemies.push(inst);
       });
-      HUD.updateWaveInfo(`ENEMIES: ${this.enemies.filter(e=>!e.dead).length + (this.totalToKill - this.kills - this.enemies.length)} REMAINING`);
+      HUD.updateWaveInfo(`ENEMIES: ${this.totalToKill - this.kills} REMAINING`);
     }
     _checkWaveTrigger() {
       for (let i = this.waveIdx + 1; i < this.waves.length; i++) {
@@ -432,9 +456,13 @@
   global.Encounter = Encounter;
 
   function defaultCoverSlots() {
+    // Expanded from 7 to 12 positions, spread across two depth rows, to drastically
+    // reduce the chance of two enemies ever sharing the same screen spot in big waves.
     return [
-      { x: 180, y: 420 }, { x: 320, y: 410 }, { x: 480, y: 400 }, { x: 640, y: 410 }, { x: 780, y: 420 },
-      { x: 250, y: 380 }, { x: 710, y: 380 },
+      { x: 120, y: 430 }, { x: 230, y: 420 }, { x: 340, y: 435 }, { x: 480, y: 410 },
+      { x: 620, y: 435 }, { x: 730, y: 420 }, { x: 840, y: 430 },
+      { x: 180, y: 385 }, { x: 350, y: 375 }, { x: 610, y: 375 }, { x: 780, y: 385 },
+      { x: 480, y: 370 },
     ];
   }
   global.defaultCoverSlots = defaultCoverSlots;
@@ -449,7 +477,8 @@
       this.palette = cfg.palette || ENEMY_PALETTES.commander;
       this.rig = P3.buildHumanoidRig(this.palette, { headwear: 'none', face: 'none', aimArm: cfg.aimArm || 'right' });
       this.pose = new P3.PoseController(this.rig);
-      this.screenX = 480; this.screenY = 380; this.scale = 1.3;
+      this.screenX = 480; this.screenY = 380;
+      this.scale = 1.3 * CLOSE_RANGE_SCALE; // Time-Crisis-close, scaled proportionally bigger than grunts
       this.exposed = true; this.alwaysTargetable = true;
       this.timer = 0; this.attackTimer = 0; this.attackCooldown = 1.5;
       this.bullets = []; this.dead = false; this.dying = false;
