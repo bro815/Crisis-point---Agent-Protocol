@@ -122,6 +122,8 @@
     parts.lowerLegR = { mesh: P3.box(2.3, 7, 2.3), offset: { x: 4, y: -16, z: 0 }, rot: { x: 0, y: 0, z: 0 }, color: pants, pivot: { x: 4, y: -9, z: 0 } };
 
     const aimRight = opts.aimArm !== 'left';
+    // Gun pivot deliberately matches the owning lower arm's pivot so it can
+    // inherit that arm's rotation and visually track the hand (see PoseController below).
     parts.gun = { mesh: P3.box(1.4, 1.4, 6), offset: { x: aimRight ? 9 : -9, y: 10, z: -4 }, rot: { x: 0, y: 0, z: 0 }, color: metal, pivot: { x: aimRight ? 9 : -9, y: 14, z: 0 } };
 
     const flags = { hasCap: false, hasHelmet: false, aimArm: aimRight ? 'right' : 'left' };
@@ -159,12 +161,15 @@
   P3.PoseController.prototype.update = function (dt) {
     this.t += dt;
     const r = this.rig.parts, t = this.t;
+    const aimRight = this.rig.flags.aimArm !== 'left';
     for (const k in r) r[k].rot = { x: 0, y: 0, z: 0 };
     switch (this.state) {
       case 'idle': {
         r.torso.rot.z = Math.sin(t * 1.6) * 0.04;
         r.upperArmL.rot.x = Math.sin(t * 1.3) * 0.05;
         r.upperArmR.rot.x = Math.sin(t * 1.3 + Math.PI) * 0.05;
+        // Gun follows the aim-side arm so it never looks "glued in place".
+        if (r.gun) r.gun.rot.x = aimRight ? r.upperArmR.rot.x : r.upperArmL.rot.x;
         break;
       }
       case 'walk': {
@@ -172,13 +177,15 @@
         r.upperLegL.rot.x = Math.sin(w) * 0.6; r.upperLegR.rot.x = Math.sin(w + Math.PI) * 0.6;
         r.lowerLegL.rot.x = Math.max(0, Math.sin(w + 0.6)) * 0.5; r.lowerLegR.rot.x = Math.max(0, Math.sin(w + 0.6 + Math.PI)) * 0.5;
         r.upperArmL.rot.x = Math.sin(w + Math.PI) * 0.4; r.upperArmR.rot.x = Math.sin(w) * 0.4;
+        if (r.gun) r.gun.rot.x = aimRight ? r.upperArmR.rot.x : r.upperArmL.rot.x;
         break;
       }
       case 'aim': {
-        const aimRight = this.rig.flags.aimArm !== 'left';
         if (aimRight) { r.upperArmR.rot.x = -1.1; r.lowerArmR.rot.x = -0.1; }
         else { r.upperArmL.rot.x = -1.1; r.lowerArmL.rot.x = -0.1; }
         r.torso.rot.y = Math.sin(t * 2) * 0.02;
+        // During aim, gun tracks the forearm (same pivot) so it raises into firing position.
+        if (r.gun) r.gun.rot.x = aimRight ? r.lowerArmR.rot.x : r.lowerArmL.rot.x;
         break;
       }
       case 'hit': {
