@@ -11,10 +11,19 @@
   let mouse = { x: 480, y: 270 };
   let crosshairEl = document.getElementById('crosshair');
 
-  let currentScene = null; // { type, update(dt), render(), handleShoot(x,y), handleKey(key) }
+  let currentScene = null;
   let lastTime = performance.now();
   let activeBg = '';
   let dialogueActive = false;
+
+  // ---- Fullscreen letterboxed scaling ----
+  const gameWrap = document.getElementById('gameWrap');
+  function resize() {
+    const scale = Math.min(window.innerWidth / 960, window.innerHeight / 540);
+    gameWrap.style.transform = `scale(${scale})`;
+  }
+  window.addEventListener('resize', resize);
+  resize();
 
   // ---- Input ----
   canvas.addEventListener('mousemove', (e) => {
@@ -164,7 +173,6 @@
       drawPortrait(speaker, expr);
       if (typeof punchPortraitZoom === 'function') punchPortraitZoom();
       idx++;
-      // NEW: auto-advance this line after 5 seconds if the player doesn't click/press a key first
       autoTimer = setTimeout(showLine, 5000);
     }
 
@@ -246,6 +254,28 @@
     }
   }
 
+  // ---- Visible, readable bullet tracers ----
+  function renderBullets(bulletList) {
+    for (const b of bulletList) {
+      const f = Math.min(1, b.t / b.duration);
+      const x = b.start.x + (b.target.x - b.start.x) * f;
+      const y = b.start.y + (b.target.y - b.start.y) * f;
+      const dx = b.target.x - b.start.x, dy = b.target.y - b.start.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const tx = x - (dx / len) * 16, ty = y - (dy / len) * 16;
+      ctx.strokeStyle = 'rgba(255,170,50,0.65)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = '#ffdd55';
+      ctx.shadowColor = '#ff8800';
+      ctx.shadowBlur = 8;
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+
   // ---- Encounter Scene ----
   function startEncounterScene(cfg, onDone) {
     const enc = new Encounter(cfg, player);
@@ -268,9 +298,10 @@
     drawBackground();
     for (const e of enc.enemies) {
       if (e.dead) continue;
-      const tr = { pos: { x: (e.screenX - 480) * 0.5, y: 0, z: 30 }, rotY: Math.PI, scale: 1 };
+      const tr = { pos: { x: 0, y: 0, z: 30 }, rotY: Math.PI, scale: e.scale };
       P3.renderHumanoid3D(ctx, e.rig, tr, Object.assign({}, camera, { screenX: e.screenX, screenY: e.screenY }));
     }
+    renderBullets(enc.bullets);
   }
 
   // ---- Boss Scene ----
@@ -291,7 +322,7 @@
       },
       render() { renderBossWorld(bf); },
       handleShoot(x, y) {
-        const targets = bf.getAllTargets().map(t => Object.assign(t, { screenX: t.screenX, screenY: t.screenY, scale: bf === t ? bf.scale : 1 }));
+        const targets = bf.getAllTargets().map(t => Object.assign(t, { screenX: t.screenX, screenY: t.screenY, scale: bf === t ? bf.scale : t.scale }));
         const hit = resolveShot(x, y, targets);
         if (hit) {
           if (hit.enemy === bf) bf.registerHit(hit.zone, player.currentWeapon);
@@ -305,11 +336,12 @@
     drawBackground();
     for (const m of bf.minions) {
       if (m.dead) continue;
-      P3.renderHumanoid3D(ctx, m.rig, { pos: { x: (m.screenX - 480) * 0.5, y: 0, z: 30 }, rotY: Math.PI, scale: 1 }, Object.assign({}, camera, { screenX: m.screenX, screenY: m.screenY }));
+      P3.renderHumanoid3D(ctx, m.rig, { pos: { x: 0, y: 0, z: 30 }, rotY: Math.PI, scale: m.scale }, Object.assign({}, camera, { screenX: m.screenX, screenY: m.screenY }));
     }
     if (!bf.dead) {
-      P3.renderHumanoid3D(ctx, bf.rig, { pos: { x: (bf.screenX - 480) * 0.5, y: 0, z: 40 }, rotY: Math.PI, scale: bf.scale }, Object.assign({}, camera, { screenX: bf.screenX, screenY: bf.screenY }));
+      P3.renderHumanoid3D(ctx, bf.rig, { pos: { x: 0, y: 0, z: 40 }, rotY: Math.PI, scale: bf.scale }, Object.assign({}, camera, { screenX: bf.screenX, screenY: bf.screenY }));
     }
+    renderBullets(bf.bullets);
   }
 
   // ---- QTE Scene (helicopter / mech escape) ----
