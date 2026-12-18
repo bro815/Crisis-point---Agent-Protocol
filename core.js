@@ -107,10 +107,21 @@
   global.RANDOM_ENEMY_POOL = RANDOM_ENEMY_POOL;
 
   // ================= Close-range presentation constant =================
-  // Time-Crisis-style "in your face" distance. Shared by spawnEnemyInstance (hit-test scale)
-  // and main.js (visual render scale) so what you SEE always matches what you can SHOOT.
   const CLOSE_RANGE_SCALE = 1.4;
   global.CLOSE_RANGE_SCALE = CLOSE_RANGE_SCALE;
+
+  // ================= NEW: Player cover-angle system =================
+  // Every cover point locks in ONE of these 7 patterns the moment it spawns, and it
+  // stays fixed for that whole fight. The player must hold one of the listed keys to
+  // peek out of cover and become shootable/shoot-able; letting go returns to safety.
+  const COVER_ANGLE_COMBOS = [
+    ['w'], ['a'], ['d'], ['w', 'a'], ['w', 'd'], ['a', 'd'], ['w', 'a', 'd'],
+  ];
+  function randomCoverAngles() {
+    return COVER_ANGLE_COMBOS[Math.floor(Math.random() * COVER_ANGLE_COMBOS.length)].slice();
+  }
+  global.randomCoverAngles = randomCoverAngles;
+  global.COVER_ANGLE_COMBOS = COVER_ANGLE_COMBOS;
 
   // ---- Wave helper generators (used by campaign.js data) ----
   function randomEnemies(n, opts = {}) {
@@ -184,9 +195,6 @@
         best = { enemy: t, zone }; bestD = dBody;
       }
     }
-    // NOTE: previously there was a flat RANGE:60 cutoff here that silently rejected
-    // valid body-hits on anything scaled above ~1.58 (bosses!). Removed — the per-zone
-    // radius checks above already do the real gating, scaled correctly per target.
     return best;
   }
   global.resolveShot = resolveShot;
@@ -259,7 +267,8 @@
       const el = document.getElementById('keybar'); if (!el) return;
       el.innerHTML = '';
       for (const k of keys) {
-        const d = document.createElement('div'); d.className = 'keyIcon' + (k.danger ? ' danger' : '');
+        const d = document.createElement('div');
+        d.className = 'keyIcon' + (k.danger ? ' danger' : '') + (k.pressed ? ' pressed' : '');
         d.textContent = k.label; el.appendChild(d);
       }
     },
@@ -271,6 +280,18 @@
       wrap.classList.add('show');
       clearTimeout(wrap._t); wrap._t = setTimeout(() => wrap.classList.remove('show'), duration * 1000);
     },
+    // ---- NEW: cover status label ----
+    updateCoverStatus(exposed, allowed) {
+      const el = document.getElementById('coverStatus'); if (!el) return;
+      if (!allowed) { el.style.display = 'none'; return; }
+      el.style.display = 'block';
+      el.textContent = exposed
+        ? 'EXPOSED — FIRING'
+        : 'IN COVER — HOLD ' + allowed.map(k => k.toUpperCase()).join('/') + ' TO PEEK';
+      el.classList.toggle('exposed', exposed);
+      el.classList.toggle('inCover', !exposed);
+    },
+    hideCoverStatus() { const el = document.getElementById('coverStatus'); if (el) el.style.display = 'none'; },
   };
   global.HUD = HUD;
 
@@ -303,7 +324,7 @@
   global.spawnEnemyInstance = spawnEnemyInstance;
 
   // ================= Encounter Engine =================
-  const ENEMY_BULLET_SPEED = 900; // px/sec — slow enough to see & react to.
+  const ENEMY_BULLET_SPEED = 900;
   global.ENEMY_BULLET_SPEED = ENEMY_BULLET_SPEED;
 
   class EnemyBullet {
@@ -339,11 +360,10 @@
       this.kills = 0;
       this.totalToKill = cfg.waves.reduce((s, w) => s + w.enemies.length, 0);
       this.finished = false;
+      // NEW: fixed peek pattern for this cover point, locked in once at creation.
+      this.allowedAngles = cfg.allowedAngles || randomCoverAngles();
       this._spawnWave(0);
     }
-    // Picks a slot index not currently used by any living enemy.
-    // Falls back to a random slot (with jitter applied by the caller) if all are busy —
-    // this prevents the old bug where many enemies could land on the exact same pixel spot.
     _pickFreeSlotIndex() {
       const busy = new Set(this.enemies.filter(e => !e.dead).map(e => e.slotIndex));
       for (let i = 0; i < this.coverSlots.length; i++) {
@@ -356,7 +376,6 @@
       wave.enemies.forEach((spec) => {
         const slotIdx = this._pickFreeSlotIndex();
         const base = this.coverSlots[slotIdx];
-        // Small random jitter = extra safety net so reused/fallback slots never perfectly overlap.
         const slot = { x: base.x + (Math.random() * 24 - 12), y: base.y };
         const inst = spawnEnemyInstance(spec.type, { slot, slotIndex: slotIdx, entrance: spec.entrance, runFrom: spec.runFrom });
         inst.entranceStartY = slot.y;
@@ -456,8 +475,6 @@
   global.Encounter = Encounter;
 
   function defaultCoverSlots() {
-    // Expanded from 7 to 12 positions, spread across two depth rows, to drastically
-    // reduce the chance of two enemies ever sharing the same screen spot in big waves.
     return [
       { x: 120, y: 430 }, { x: 230, y: 420 }, { x: 340, y: 435 }, { x: 480, y: 410 },
       { x: 620, y: 435 }, { x: 730, y: 420 }, { x: 840, y: 430 },
@@ -478,7 +495,7 @@
       this.rig = P3.buildHumanoidRig(this.palette, { headwear: 'none', face: 'none', aimArm: cfg.aimArm || 'right' });
       this.pose = new P3.PoseController(this.rig);
       this.screenX = 480; this.screenY = 380;
-      this.scale = 1.3 * CLOSE_RANGE_SCALE; // Time-Crisis-close, scaled proportionally bigger than grunts
+      this.scale = 1.3 * CLOSE_RANGE_SCALE;
       this.exposed = true; this.alwaysTargetable = true;
       this.timer = 0; this.attackTimer = 0; this.attackCooldown = 1.5;
       this.bullets = []; this.dead = false; this.dying = false;
@@ -488,6 +505,9 @@
       this.segments = cfg.segments || 1;
       this.weakpoints = cfg.weakpoints || null;
       this.minions = [];
+      // NEW: player peek-angle restriction during this boss fight.
+      // Default = all keys allowed (boss-specific restrictions arrive in Phase 3).
+      this.allowedAngles = cfg.playerAllowedAngles || ['w', 'a', 'd'];
     }
     get activePhase() { return this.cfg[this.phaseKey] || this.cfg; }
     update(dt) {
