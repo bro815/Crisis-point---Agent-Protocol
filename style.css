@@ -48,14 +48,29 @@ canvas#gameCanvas { position:absolute; top:0; left:0; width:960px; height:540px;
 #qtePrompt { position:absolute; top:280px; left:50%; transform:translateX(-50%); font-size:22px; color:#7affc0; text-shadow:0 0 8px #000; opacity:0; }
 #qtePrompt.show { opacity:1; }
 
-#keybar { position:absolute; bottom:14px; left:14px; display:flex; gap:8px; }
-#keybar .keyIcon { width:34px; height:34px; border:2px solid #666; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:14px; color:#ccc; background:rgba(0,0,0,0.5); }
-#keybar .keyIcon.danger { border-color:#ff3030; color:#ff6060; box-shadow:0 0 8px rgba(255,0,0,0.6); }
+/* ===== NEW: Cover status label ===== */
+#coverStatus {
+  position:absolute; bottom:58px; left:50%; transform:translateX(-50%);
+  font-size:13px; letter-spacing:2px; font-weight:bold;
+  padding:5px 14px; border-radius:4px; background:rgba(0,0,0,0.55);
+  text-shadow:0 0 4px #000; white-space:nowrap;
+}
+#coverStatus.inCover { color:#7fd4ff; border:1px solid #2a5a7a; }
+#coverStatus.exposed { color:#ff6a6a; border:1px solid #ff3030; }
 
-#crosshair { position:absolute; width:28px; height:28px; border:2px solid #ff3030; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; box-shadow:0 0 6px rgba(255,0,0,0.7); }
+#keybar { position:absolute; bottom:14px; left:14px; display:flex; gap:8px; }
+#keybar .keyIcon { width:34px; height:34px; border:2px solid #666; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:14px; color:#ccc; background:rgba(0,0,0,0.5); transition: all 0.1s; }
+#keybar .keyIcon.danger { border-color:#ff3030; color:#ff6060; box-shadow:0 0 8px rgba(255,0,0,0.6); }
+/* NEW: brighter glow while an allowed key is actually being held down */
+#keybar .keyIcon.pressed { background:rgba(255,60,60,0.35); box-shadow:0 0 14px rgba(255,40,40,0.9); color:#fff; transform:scale(1.08); }
+
+#crosshair { position:absolute; width:28px; height:28px; border:2px solid #ff3030; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; box-shadow:0 0 6px rgba(255,0,0,0.7); transition: opacity 0.15s, border-color 0.15s; }
 #crosshair::before, #crosshair::after { content:''; position:absolute; background:#ff3030; }
 #crosshair::before { width:2px; height:8px; left:13px; top:-10px; }
 #crosshair::after { width:8px; height:2px; top:13px; left:-10px; }
+/* NEW: dimmed crosshair while player is safely in cover (cannot fire) */
+#crosshair.blocked { opacity:0.3; border-color:#555; box-shadow:none; }
+#crosshair.blocked::before, #crosshair.blocked::after { background:#555; }
 
 #stageTitle { position:absolute; top:160px; left:0; width:100%; text-align:center; opacity:0; transition:opacity 0.6s; }
 #stageTitle.show { opacity:1; }
