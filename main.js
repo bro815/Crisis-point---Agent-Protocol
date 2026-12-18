@@ -6,9 +6,6 @@
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   const camera = { camZ: 260, focal: 240, screenX: 480, screenY: 300, scale: 1 };
-
-  // Time-Crisis-close world depth for popup enemies / bosses.
-  // (camZ 260 + these negative Z values keeps us safely away from a zero denominator.)
   const ENEMY_WORLD_Z = -180;
   const BOSS_WORLD_Z = -160;
 
@@ -16,10 +13,14 @@
   let mouse = { x: 480, y: 270 };
   let crosshairEl = document.getElementById('crosshair');
 
-  let currentScene = null; // { type, update(dt), render(), handleShoot(x,y), handleKey(key) }
+  let currentScene = null; // { type, allowedAngles, update(dt), render(), handleShoot(x,y), handleKey(key) }
   let lastTime = performance.now();
   let activeBg = '';
   let dialogueActive = false;
+
+  // ---- NEW: Cover peek system state ----
+  // heldKeys tracks which of w/a/d are currently physically held down.
+  const heldKeys = new Set();
 
   // ---- Fullscreen letterboxed scaling ----
   const gameWrap = document.getElementById('gameWrap');
@@ -33,6 +34,50 @@
   window.addEventListener('resize', resize);
   resize();
 
+  // ---- NEW: recompute whether the player is exposed, based on currentScene's
+  // allowed peek angles and which keys are currently held. Also refreshes the
+  // keybar colors, the cover status label, and the crosshair dim state. ----
+  function recomputeExposure() {
+    if (!currentScene || !currentScene.allowedAngles) {
+      player.exposed = false;
+      crosshairEl.classList.add('blocked');
+      HUD.hideCoverStatus();
+      return;
+    }
+    if (currentScene.allowedAngles === 'ALL') {
+      player.exposed = true;
+      crosshairEl.classList.remove('blocked');
+      HUD.hideCoverStatus();
+      return;
+    }
+    const allowed = currentScene.allowedAngles;
+    let exposed = false;
+    for (const k of allowed) { if (heldKeys.has(k)) { exposed = true; break; } }
+    player.exposed = exposed;
+    crosshairEl.classList.toggle('blocked', !exposed);
+    HUD.updateCoverStatus(exposed, allowed);
+    updateCoverKeybar(allowed);
+  }
+
+  function updateCoverKeybar(allowed) {
+    const keys = ['w', 'a', 'd'];
+    HUD.updateKeybar(keys.map(k => ({
+      label: k.toUpperCase(),
+      danger: allowed.includes(k),
+      pressed: heldKeys.has(k) && allowed.includes(k),
+    })));
+  }
+
+  // Full reset of cover-related UI/state — used whenever we leave gameplay
+  // (dialogue, menus, end screen) so nothing gets "stuck" visually or logically.
+  function exitCoverMode() {
+    heldKeys.clear();
+    player.exposed = false;
+    crosshairEl.classList.remove('blocked');
+    HUD.hideCoverStatus();
+    HUD.clearKeybar();
+  }
+
   // ---- Input ----
   canvas.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -44,20 +89,32 @@
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if (dialogueActive) return;
-    player.exposed = true;
     tryFire();
   });
-  canvas.addEventListener('mouseup', () => { player.exposed = false; });
 
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'r') tryReload();
     if (k === 'tab' || k === 'q') { e.preventDefault(); cycleWeapon(player); HUD.updateWeaponHud(player); }
+    if (k === 'w' || k === 'a' || k === 'd') {
+      if (!heldKeys.has(k)) { heldKeys.add(k); recomputeExposure(); }
+    }
     if (currentScene && currentScene.handleKey) currentScene.handleKey(k, e);
   });
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 'w' || k === 'a' || k === 'd') {
+      if (heldKeys.has(k)) { heldKeys.delete(k); recomputeExposure(); }
+    }
+  });
+  // Safety net: if the browser tab/window loses focus, a keyup can be missed,
+  // which would otherwise leave the player permanently "stuck" exposed or in cover.
+  window.addEventListener('blur', () => { heldKeys.clear(); recomputeExposure(); });
 
   let autoFireInterval = null;
   function tryFire() {
+    // NEW: can't fire at all while safely in cover — must be peeking out.
+    if (!player.exposed) { Audio3.fail(); return; }
     const w = WEAPONS[player.currentWeapon];
     const now = performance.now() / 1000;
     if (player.reloading) return;
@@ -136,6 +193,7 @@
 
   function resetPlayer(stealthMode) {
     player = createPlayer();
+    exitCoverMode();
     if (stealthMode) HUD.updateStealth(player); else HUD.hideStealth();
     HUD.updateHealth(player); HUD.updateLives(player); HUD.updateWeaponHud(player);
   }
@@ -145,6 +203,7 @@
     document.getElementById('endTitle').textContent = titleText;
     endScreen.style.display = 'flex';
     currentScene = null;
+    exitCoverMode();
   }
 
   // ---- Dialogue runner ----
@@ -224,6 +283,7 @@
     switch (node.type) {
       case 'dialogue':
         currentScene = null;
+        exitCoverMode();
         runDialogue(node.lines, node.bg, advanceSequence);
         break;
       case 'stageTitle':
@@ -246,11 +306,13 @@
         break;
       case 'branchChoice':
         currentScene = null;
+        exitCoverMode();
         hideAllMenus();
         document.getElementById('branchSelect').style.display = 'flex';
         break;
       case 'weaponSelect':
         currentScene = null;
+        exitCoverMode();
         hideAllMenus();
         document.getElementById('weaponSelect').style.display = 'flex';
         break;
@@ -262,12 +324,35 @@
     }
   }
 
+  // ---- Visible, readable bullet tracers ----
+  function renderBullets(bulletList) {
+    for (const b of bulletList) {
+      const f = Math.min(1, b.t / b.duration);
+      const x = b.start.x + (b.target.x - b.start.x) * f;
+      const y = b.start.y + (b.target.y - b.start.y) * f;
+      const dx = b.target.x - b.start.x, dy = b.target.y - b.start.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const tx = x - (dx / len) * 16, ty = y - (dy / len) * 16;
+      ctx.strokeStyle = 'rgba(255,170,50,0.65)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = '#ffdd55';
+      ctx.shadowColor = '#ff8800';
+      ctx.shadowBlur = 8;
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+
   // ---- Encounter Scene ----
   function startEncounterScene(cfg, onDone) {
     const enc = new Encounter(cfg, player);
     currentScene = {
       type: 'encounter',
-      update(dt) { enc.update(dt); if (enc.finished) { currentScene = null; setTimeout(onDone, 300); } },
+      allowedAngles: enc.allowedAngles, // NEW
+      update(dt) { enc.update(dt); if (enc.finished) { currentScene = null; exitCoverMode(); setTimeout(onDone, 300); } },
       render() { renderEncounterWorld(enc); },
       handleShoot(x, y) {
         const hit = resolveShot(x, y, enc.getTargets());
@@ -278,6 +363,7 @@
         }
       },
     };
+    recomputeExposure(); // NEW: initialize keybar/cover status for this fight
   }
 
   function renderEncounterWorld(enc) {
@@ -287,6 +373,7 @@
       const tr = { pos: { x: (e.screenX - 480) * 0.5, y: 0, z: ENEMY_WORLD_Z }, rotY: Math.PI, scale: e.scale };
       P3.renderHumanoid3D(ctx, e.rig, tr, Object.assign({}, camera, { screenX: e.screenX, screenY: e.screenY }));
     }
+    renderBullets(enc.bullets);
   }
 
   // ---- Boss Scene ----
@@ -296,19 +383,19 @@
     HUD.showBossBars([{ id: bf.id, name: bf.name, hp: bf.hp, maxHp: bf.maxHp, segments: bf.segments }]);
     currentScene = {
       type: 'boss',
+      allowedAngles: bf.allowedAngles, // NEW (all keys for now — Phase 3 will vary this per boss)
       update(dt) {
         bf.update(dt);
         HUD.updateBossBars([bf]);
         if (bf.dead) {
           HUD.clearBossBars();
           currentScene = null;
+          exitCoverMode();
           setTimeout(onDone, 300);
         }
       },
       render() { renderBossWorld(bf); },
       handleShoot(x, y) {
-        // NOTE: each minion keeps ITS OWN spawned scale now (previously hardcoded to 1,
-        // which mismatched their actual on-screen size once close-range scaling was added).
         const targets = bf.getAllTargets().map(t => Object.assign(t, { screenX: t.screenX, screenY: t.screenY, scale: bf === t ? bf.scale : t.scale }));
         const hit = resolveShot(x, y, targets);
         if (hit) {
@@ -317,6 +404,7 @@
         }
       },
     };
+    recomputeExposure(); // NEW
   }
 
   function renderBossWorld(bf) {
@@ -328,6 +416,7 @@
     if (!bf.dead) {
       P3.renderHumanoid3D(ctx, bf.rig, { pos: { x: (bf.screenX - 480) * 0.5, y: 0, z: BOSS_WORLD_Z }, rotY: Math.PI, scale: bf.scale }, Object.assign({}, camera, { screenX: bf.screenX, screenY: bf.screenY }));
     }
+    renderBullets(bf.bullets);
   }
 
   // ---- QTE Scene (helicopter / mech escape) ----
@@ -339,6 +428,7 @@
     HUD.showQte(`PRESS ${currentKey.toUpperCase()}`);
     currentScene = {
       type: 'qte',
+      allowedAngles: 'ALL', // NEW: cover doesn't apply during QTEs — player is always "exposed"
       update(dt) {
         timeLeft -= dt; markerTimer += dt;
         if (markerTimer > cfg.perMarker) {
@@ -348,11 +438,13 @@
         if (failed) {
           HUD.showQte(''); HUD.clearKeybar();
           currentScene = null;
+          exitCoverMode();
           Audio3.fail();
           setTimeout(onDone, 300);
         } else if (markerIdx >= cfg.markers) {
           HUD.showQte(''); HUD.clearKeybar();
           currentScene = null;
+          exitCoverMode();
           setTimeout(onDone, 300);
         }
       },
@@ -370,6 +462,7 @@
         }
       },
     };
+    recomputeExposure(); // NEW: forces player.exposed = true for the QTE
   }
 
   // ---- Defense Scene (plane / turret) ----
@@ -385,11 +478,12 @@
     }});
     currentScene = {
       type: 'defense',
+      allowedAngles: 'ALL', // NEW: no cover concept during defense sections
       update(dt) {
         timeLeft -= dt;
         system.update(dt);
         if (cfg.mode === 'plane' && (leftEngine <= 0 || rightEngine <= 0)) { Bus.emit('gameOver'); return; }
-        if (timeLeft <= 0) { currentScene = null; setTimeout(onDone, 300); }
+        if (timeLeft <= 0) { currentScene = null; exitCoverMode(); setTimeout(onDone, 300); }
       },
       render() {
         drawBackground();
@@ -403,6 +497,7 @@
         if (hit) system.registerHit(hit.enemy);
       },
     };
+    recomputeExposure(); // NEW
   }
 
   // ---- Background ----
