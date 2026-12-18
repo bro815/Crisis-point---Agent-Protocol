@@ -122,8 +122,6 @@
     parts.lowerLegR = { mesh: P3.box(2.3, 7, 2.3), offset: { x: 4, y: -16, z: 0 }, rot: { x: 0, y: 0, z: 0 }, color: pants, pivot: { x: 4, y: -9, z: 0 } };
 
     const aimRight = opts.aimArm !== 'left';
-    // Gun pivot deliberately matches the owning lower arm's pivot so it can
-    // inherit that arm's rotation and visually track the hand (see PoseController below).
     parts.gun = { mesh: P3.box(1.4, 1.4, 6), offset: { x: aimRight ? 9 : -9, y: 10, z: -4 }, rot: { x: 0, y: 0, z: 0 }, color: metal, pivot: { x: aimRight ? 9 : -9, y: 14, z: 0 } };
 
     const flags = { hasCap: false, hasHelmet: false, aimArm: aimRight ? 'right' : 'left' };
@@ -156,8 +154,15 @@
   };
 
   // ---------- Pose controller ----------
-  P3.PoseController = function (rig) { this.rig = rig; this.state = 'idle'; this.t = 0; };
-  P3.PoseController.prototype.setState = function (state) { if (this.state !== state) { this.state = state; this.t = 0; } };
+  P3.PoseController = function (rig) { this.rig = rig; this.state = 'idle'; this.t = 0; this._deathLean = undefined; };
+  P3.PoseController.prototype.setState = function (state) {
+    if (this.state !== state) {
+      this.state = state; this.t = 0;
+      // NEW: pick a random fall direction (left/right) the moment death starts,
+      // so enemies don't all collapse identically — locked in for this instance.
+      if (state === 'death') this._deathLean = (Math.random() < 0.5 ? -1 : 1);
+    }
+  };
   P3.PoseController.prototype.update = function (dt) {
     this.t += dt;
     const r = this.rig.parts, t = this.t;
@@ -168,7 +173,6 @@
         r.torso.rot.z = Math.sin(t * 1.6) * 0.04;
         r.upperArmL.rot.x = Math.sin(t * 1.3) * 0.05;
         r.upperArmR.rot.x = Math.sin(t * 1.3 + Math.PI) * 0.05;
-        // Gun follows the aim-side arm so it never looks "glued in place".
         if (r.gun) r.gun.rot.x = aimRight ? r.upperArmR.rot.x : r.upperArmL.rot.x;
         break;
       }
@@ -184,7 +188,6 @@
         if (aimRight) { r.upperArmR.rot.x = -1.1; r.lowerArmR.rot.x = -0.1; }
         else { r.upperArmL.rot.x = -1.1; r.lowerArmL.rot.x = -0.1; }
         r.torso.rot.y = Math.sin(t * 2) * 0.02;
-        // During aim, gun tracks the forearm (same pivot) so it raises into firing position.
         if (r.gun) r.gun.rot.x = aimRight ? r.lowerArmR.rot.x : r.lowerArmL.rot.x;
         break;
       }
@@ -194,8 +197,32 @@
         break;
       }
       case 'death': {
-        const f = Math.min(1, t * 1.5);
-        r.torso.rot.x = -1.4 * f; r.upperLegL.rot.x = 0.3 * f; r.upperLegR.rot.x = -0.3 * f;
+        // ---- NEW, more dramatic death animation ----
+        // Phase 1: quick flinch/snap-back on impact (fast, short).
+        // Phase 2: fuller forward collapse with a sideways twist, knees buckling,
+        // arms going limp and splaying outward. The gun drops along with the arm
+        // instead of staying frozen mid-air.
+        const leanDir = this._deathLean || 1;
+        const stagger = Math.min(1, t * 7);
+        const fall = Math.max(0, Math.min(1, (t - 0.1) * 1.1));
+
+        r.head.rot.x = (-0.4 * stagger * (1 - fall)) + (0.55 * fall);
+        r.torso.rot.x = (-0.25 * stagger * (1 - fall)) + (1.35 * fall);
+        r.torso.rot.z = 0.3 * leanDir * fall;
+
+        r.upperArmL.rot.x = -0.5 * fall;
+        r.upperArmL.rot.z = 0.35 * leanDir * fall;
+        r.upperArmR.rot.x = -0.5 * fall;
+        r.upperArmR.rot.z = -0.35 * leanDir * fall;
+        r.lowerArmL.rot.x = 0.5 * fall;
+        r.lowerArmR.rot.x = 0.5 * fall;
+
+        r.upperLegL.rot.x = 0.4 * fall;
+        r.upperLegR.rot.x = 0.25 * fall;
+        r.lowerLegL.rot.x = 0.6 * fall;
+        r.lowerLegR.rot.x = 0.35 * fall;
+
+        if (r.gun) r.gun.rot.x = aimRight ? r.lowerArmR.rot.x : r.lowerArmL.rot.x;
         break;
       }
     }
